@@ -68,7 +68,7 @@ export function WorkspaceShell({
       },
       symbol: initialSymbolRef.current,
       timeframe: initialTimeframeRef.current,
-      bars: 3000,
+      bars: 5000,
       timeframes: [...MT5_SUPPORTED_TIMEFRAMES],
       layout: '1',
       live: true,
