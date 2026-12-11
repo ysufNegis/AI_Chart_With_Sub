@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -44,10 +45,10 @@ _cached_models: tuple[float, list[dict[str, str]]] | None = None
 
 
 def discover_agy_models(force_refresh: bool = False) -> list[dict[str, str]]:
-    """Query `agy models` (cached 60s) so /api/ai/models matches live subscription models."""
+    """Query `agy models` (cached 15s) so /api/ai/models matches live subscription models."""
     global _cached_models
-    now = os.times().elapsed if hasattr(os, "times") else 0.0
-    if not force_refresh and _cached_models is not None and (now - _cached_models[0]) < 60.0:
+    now = time.monotonic()
+    if not force_refresh and _cached_models is not None and (now - _cached_models[0]) < 15.0:
         return _cached_models[1]
 
     try:
@@ -56,14 +57,22 @@ def discover_agy_models(force_refresh: bool = False) -> list[dict[str, str]]:
             [agy_exe, "models"],
             capture_output=True,
             text=True,
-            timeout=8,
+            timeout=10,
             check=False,
         )
         if proc.returncode == 0:
             parsed: list[dict[str, str]] = []
             for raw_line in proc.stdout.splitlines():
                 line = raw_line.strip()
-                if not line or line.lower().startswith("fetching "):
+                if not line:
+                    continue
+                lower = line.lower()
+                if (
+                    lower.startswith("fetching ")
+                    or lower.startswith("loading ")
+                    or lower.startswith("available ")
+                    or set(line) <= {"-", "=", " "}
+                ):
                     continue
                 if "\t" in line:
                     mid, label = line.split("\t", 1)
@@ -75,8 +84,13 @@ def discover_agy_models(force_refresh: bool = False) -> list[dict[str, str]]:
                     label = parts[1] if len(parts) > 1 else parts[0]
                 mid = mid.strip()
                 label = label.strip()
-                if mid:
-                    parsed.append({"id": mid, "label": label})
+                if mid and not mid.startswith("#"):
+                    effort = "medium"
+                    for suffix in _TIER_SUFFIXES:
+                        if mid.endswith(suffix):
+                            effort = suffix.lstrip("-")
+                            break
+                    parsed.append({"id": mid, "label": label, "effort": effort})
             if parsed:
                 _cached_models = (now, parsed)
                 return parsed
@@ -130,6 +144,11 @@ def build_prompt(
     parts: list[str] = []
     if is_first_turn:
         parts.append(load_system_prompt())
+    else:
+        parts.append(
+            "[KURAL] read_file, write_file, edit_file veya run_command kullanma; "
+            "grafik/MT5 islemleri icin dogrudan vela-chart MCP araclarini call_mcp_tool ile cagir."
+        )
 
     if context:
         compact_ctx = json.dumps(context, ensure_ascii=False, separators=(",", ":"))
@@ -267,7 +286,8 @@ class AgyRunner:
 
         child_env = os.environ.copy()
         child_env["INTERNAL_TOKEN"] = settings.internal_token
-        child_env["VELA_BACKEND_URL"] = f"http://{settings.host}:{settings.port}"
+        backend_host = "127.0.0.1" if settings.host in ("0.0.0.0", "::", "") else settings.host
+        child_env["VELA_BACKEND_URL"] = f"http://{backend_host}:{settings.port}"
 
         creationflags = (
             subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0

@@ -187,7 +187,22 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
       let activeMsg: AiMessageHandle | null = null;
       let activeResponse: AiResponseHandle | null = null;
       let activeTypingEl: HTMLElement | null = null;
+      let activeToolsGroup: HTMLDetailsElement | null = null;
+      let activeToolsSummary: HTMLElement | null = null;
+      let activeToolsBody: HTMLElement | null = null;
       const activeTools = new Map<string, AiToolHandle>();
+
+      const updateToolsSummary = (finished: boolean) => {
+        if (!activeToolsSummary || !activeToolsGroup) return;
+        const count = activeTools.size;
+        if (finished) {
+          activeToolsGroup.classList.remove('is-running');
+          activeToolsSummary.textContent = `${count} araç adımı tamamlandı`;
+        } else {
+          activeToolsGroup.classList.add('is-running');
+          activeToolsSummary.textContent = `Araçlar çalıştırılıyor (${count})...`;
+        }
+      };
 
       const createChatMessage = (
         from: 'user' | 'assistant' | 'system',
@@ -469,6 +484,9 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
           conversation.clear();
           activeMsg = null;
           activeResponse = null;
+          activeToolsGroup = null;
+          activeToolsSummary = null;
+          activeToolsBody = null;
           activeTools.clear();
           setStreamingState(false);
 
@@ -596,6 +614,9 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
           conversation.append(userMsg.el);
 
           activeTools.clear();
+          activeToolsGroup = null;
+          activeToolsSummary = null;
+          activeToolsBody = null;
           activeResponse = createAiResponse({ text: '', streaming: true, size: 'sm' });
           activeMsg = createChatMessage('assistant', activeResponse.el);
           attachTypingIndicator(activeMsg);
@@ -682,6 +703,9 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
         conversation.clear();
         activeMsg = null;
         activeResponse = null;
+        activeToolsGroup = null;
+        activeToolsSummary = null;
+        activeToolsBody = null;
         activeTools.clear();
         setStreamingState(false);
         renderSessionOptions('');
@@ -728,10 +752,20 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
         }
       })();
 
-      // Load models from backend /api/ai/models
-      void (async () => {
+      const inferModelGroup = (id: string): string => {
+        const lower = id.toLowerCase();
+        if (lower.startsWith('claude')) return 'Anthropic';
+        if (lower.startsWith('gemini')) return 'Google';
+        if (lower.startsWith('gpt') || lower.startsWith('o1') || lower.startsWith('o3') || lower.startsWith('o4')) {
+          return 'OpenAI';
+        }
+        return 'AGY';
+      };
+
+      const loadAgyModels = async (forceRefresh = false) => {
         try {
-          const resp = await fetch('/api/ai/models');
+          const url = forceRefresh ? '/api/ai/models?refresh=1' : '/api/ai/models';
+          const resp = await fetch(url);
           if (!resp.ok) return;
           const data = (await resp.json()) as {
             default?: string;
@@ -744,18 +778,24 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
             const mapped: AiModel[] = data.models.map((m) => ({
               id: m.id,
               name: m.label,
-              group: m.id.startsWith('claude') ? 'Anthropic' : 'Google',
+              group: inferModelGroup(m.id),
               hint: m.effort,
             }));
             modelSelector.setModels(mapped);
-            const def = data.default ?? data.models[0].id;
-            selectedModel = def;
-            modelSelector.setValue(def);
+            const stillAvailable = data.models.some((m) => m.id === selectedModel);
+            const nextModel = stillAvailable
+              ? selectedModel
+              : (data.default ?? data.models[0].id);
+            selectedModel = nextModel;
+            modelSelector.setValue(nextModel);
           }
         } catch {
-          // Keep default model fallback
+          // Keep current model list on transient errors
         }
-      })();
+      };
+
+      // Load live models from `agy models` via backend /api/ai/models?refresh=1
+      void loadAgyModels(true);
 
       const connectWs = () => {
         if (closed) return;
@@ -809,16 +849,28 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
               });
               activeTools.set(key, tool);
               if (activeMsg) {
-                if (activeResponse) {
-                  activeMsg.content.insertBefore(tool.el, activeResponse.el);
-                } else {
-                  activeMsg.append(tool.el);
+                if (!activeToolsGroup) {
+                  activeToolsGroup = document.createElement('details');
+                  activeToolsGroup.className = 'nc-ai-tools-group is-running';
+                  activeToolsSummary = document.createElement('summary');
+                  activeToolsSummary.className = 'nc-ai-tools-summary';
+                  activeToolsBody = document.createElement('div');
+                  activeToolsBody.className = 'nc-ai-tools-body';
+                  activeToolsGroup.append(activeToolsSummary, activeToolsBody);
+                  if (activeResponse) {
+                    activeMsg.content.insertBefore(activeToolsGroup, activeResponse.el);
+                  } else {
+                    activeMsg.append(activeToolsGroup);
+                  }
                 }
+                activeToolsBody?.appendChild(tool.el);
               }
+              updateToolsSummary(false);
             }
-            if (frame.state === 'completed' || frame.state === 'done' || frame.state === 'success') {
+            const stateLower = (frame.state || '').toLowerCase();
+            if (stateLower === 'completed' || stateLower === 'done' || stateLower === 'success' || stateLower === 'succeeded') {
               tool.setState('completed');
-            } else if (frame.state === 'error' || frame.state === 'failed') {
+            } else if (stateLower === 'error' || stateLower === 'failed') {
               tool.setError('Araç hatası');
             }
             return;
@@ -830,6 +882,9 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
               if (tool.state === 'running' || tool.state === 'pending') {
                 tool.setState('completed');
               }
+            }
+            if (activeToolsGroup) {
+              updateToolsSummary(true);
             }
             if (activeResponse) {
               if (frame.type === 'stopped' && !activeResponse.text.trim()) {
@@ -843,6 +898,9 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
             setStreamingState(false);
             activeMsg = null;
             activeResponse = null;
+            activeToolsGroup = null;
+            activeToolsSummary = null;
+            activeToolsBody = null;
             activeTools.clear();
             setLastSessionId(sessionId);
             void refreshSessions();
@@ -894,6 +952,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
         },
         onOpen() {
           conversation.scrollToEnd();
+          void loadAgyModels(true);
         },
         destroy() {
           closed = true;

@@ -3,7 +3,7 @@ param(
     [switch]$Rebuild,
     [switch]$NoBrowser,
     [switch]$CheckOnly,
-    [string]$BindHost = "127.0.0.1",
+    [string]$BindHost = "0.0.0.0",
     [int]$Port = 8000
 )
 
@@ -19,7 +19,8 @@ $McpConfigPath = Join-Path $McpDir "mcp_config.json"
 $DataDir = Join-Path $BackendDir "data"
 $TokenFilePath = Join-Path $DataDir ".internal_token"
 $McpScriptPath = Join-Path $BackendDir "mcp_server\vela_mcp_server.py"
-$BaseUrl = "http://${BindHost}:${Port}"
+$LocalHost = if ($BindHost -eq "0.0.0.0" -or $BindHost -eq "::") { "127.0.0.1" } else { $BindHost }
+$BaseUrl = "http://${LocalHost}:${Port}"
 
 function Write-Utf8NoBom {
     param(
@@ -216,7 +217,7 @@ if ($CheckOnly) {
 $tcp = New-Object System.Net.Sockets.TcpClient
 $portBusy = $false
 try {
-    $iar = $tcp.BeginConnect($BindHost, $Port, $null, $null)
+    $iar = $tcp.BeginConnect($LocalHost, $Port, $null, $null)
     if ($iar.AsyncWaitHandle.WaitOne(300, $false) -and $tcp.Connected) {
         $portBusy = $true
     }
@@ -229,7 +230,7 @@ finally {
 }
 
 if ($portBusy) {
-    Write-Host "[HATA] ${BindHost}:${Port} portu zaten kullanimda. Mevcut sureci durdurun veya farkli -Port verin." -ForegroundColor Red
+    Write-Host "[HATA] ${LocalHost}:${Port} portu zaten kullanimda. Mevcut sureci durdurun veya farkli -Port verin." -ForegroundColor Red
     exit 1
 }
 
@@ -254,7 +255,15 @@ if (-not $NoBrowser) {
     } -ArgumentList $healthUrl, $BaseUrl
 }
 
-Write-Host "[BILGI] FastAPI + Vela sunucusu baslatiliyor: $BaseUrl (--workers 1)" -ForegroundColor Cyan
+Write-Host "[BILGI] NegisChart sunucusu baslatiliyor: $BaseUrl (bind: ${BindHost}:${Port}, --workers 1)" -ForegroundColor Cyan
+if ($BindHost -eq "0.0.0.0" -or $BindHost -eq "::") {
+    $lanIps = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.InterfaceAlias -notmatch 'Loopback' -and $_.IPAddress -notmatch '^169\.254\.' } |
+        Select-Object -ExpandProperty IPAddress
+    foreach ($ip in $lanIps) {
+        Write-Host "        Yerel Ag (LAN): http://${ip}:${Port}" -ForegroundColor Green
+    }
+}
 Write-Host "        Durdurmak icin Ctrl+C basin." -ForegroundColor DarkGray
 
 Push-Location $BackendDir

@@ -86,9 +86,9 @@ def _summarize_tool_step(step: dict[str, Any]) -> str:
 
 
 @router.get("/api/ai/models")
-async def list_ai_models() -> dict[str, Any]:
+async def list_ai_models(refresh: bool = Query(default=False)) -> dict[str, Any]:
     """Return available `agy` CLI models and the default selection."""
-    models = await asyncio.to_thread(discover_agy_models)
+    models = await asyncio.to_thread(discover_agy_models, refresh)
     return {
         "default": pick_default_model(models),
         "models": models,

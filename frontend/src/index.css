@@ -581,15 +581,61 @@ body,
 }
 
 .vela-ai-native-conversation [data-slot='ai-tool'] {
-  border-radius: 9px;
+  border-radius: 8px;
   background: #101216;
   border-color: rgba(255, 255, 255, 0.08);
 }
 
 .vela-ai-native-conversation [data-slot='ai-tool-trigger'] {
-  min-height: 32px;
-  padding: 4px 9px;
-  font-size: 12px;
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+
+.nc-ai-tools-group {
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #101216;
+  overflow: hidden;
+}
+
+.nc-ai-tools-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #9ca3af;
+  cursor: pointer;
+  user-select: none;
+}
+
+.nc-ai-tools-summary::-webkit-details-marker {
+  display: none;
+}
+
+.nc-ai-tools-summary::before {
+  content: '▸';
+  font-size: 10px;
+  color: #6b7280;
+  transition: transform 0.15s ease;
+}
+
+.nc-ai-tools-group[open] > .nc-ai-tools-summary::before {
+  transform: rotate(90deg);
+}
+
+.nc-ai-tools-group.is-running > .nc-ai-tools-summary {
+  color: #e5e7eb;
+}
+
+.nc-ai-tools-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 8px 8px;
 }
 
 .vela-ai-native-conversation [data-slot='ai-response'] {
