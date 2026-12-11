@@ -42,6 +42,34 @@ function toggleNativeIndicator(ctx: WidgetContext, type: string): boolean {
   return true;
 }
 
+function parseUtcDateTimeInput(raw: string): number | null {
+  const s = raw.trim();
+  if (!s) return null;
+
+  // Match YYYY-MM-DD [HH:MM[:SS]] or YYYY/MM/DD [HH:MM[:SS]]
+  const isoMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(
+    s,
+  );
+  if (isoMatch) {
+    const [, y, m, d, hh = '0', mm = '0', ss = '0'] = isoMatch;
+    const ms = Date.UTC(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss));
+    return Number.isFinite(ms) ? ms : null;
+  }
+
+  // Match DD.MM.YYYY [HH:MM[:SS]] or DD/MM/YYYY [HH:MM[:SS]]
+  const trMatch = /^(\d{1,2})[./](\d{1,2})[./](\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(
+    s,
+  );
+  if (trMatch) {
+    const [, d, m, y, hh = '0', mm = '0', ss = '0'] = trMatch;
+    const ms = Date.UTC(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss));
+    return Number.isFinite(ms) ? ms : null;
+  }
+
+  const fallback = Date.parse(s);
+  return Number.isFinite(fallback) ? fallback : null;
+}
+
 export function registerMt5VelaPlugins(provider: Mt5Provider): void {
   registeredProvider = provider;
   if (pluginsRegistered) {
@@ -273,6 +301,80 @@ export function registerMt5VelaPlugins(provider: Mt5Provider): void {
       const controls = document.createElement('div');
       controls.className = 'vela-mt5-hud-controls';
 
+      const gotoForm = document.createElement('form');
+      gotoForm.className = 'nc-goto-form';
+
+      const gotoInput = document.createElement('input');
+      gotoInput.type = 'text';
+      gotoInput.className = 'nc-goto-input';
+      gotoInput.setAttribute('data-testid', 'goto-datetime-input');
+      gotoInput.placeholder = 'YYYY-AA-GG SS:DD';
+      gotoInput.title = 'Örnek: 2026-06-15 14:30 veya 15.06.2026 14:30 (UTC)';
+
+      const gotoBtn = document.createElement('button');
+      gotoBtn.type = 'submit';
+      gotoBtn.className = 'vela-mt5-hud-btn';
+      gotoBtn.setAttribute('data-testid', 'goto-datetime-btn');
+      gotoBtn.textContent = 'Tarihe Git';
+
+      gotoForm.append(gotoInput, gotoBtn);
+
+      gotoForm.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const targetMs = parseUtcDateTimeInput(gotoInput.value);
+        if (targetMs === null) {
+          ctx.toast('Geçersiz tarih/saat. Örnek: 2026-06-15 14:30 veya 15.06.2026', 'error');
+          return;
+        }
+        void (async () => {
+          gotoBtn.disabled = true;
+          gotoBtn.textContent = 'Gidiliyor...';
+          try {
+            const sym = stripPrefix(ctx.symbol);
+            const tf = ctx.timeframe;
+            let cached = registeredProvider?.getCachedBars(sym, tf) ?? [];
+            const barStepMs =
+              cached.length >= 2
+                ? Math.max(60_000, cached[cached.length - 1].time - cached[cached.length - 2].time)
+                : 3_600_000;
+
+            if (
+              cached.length > 0 &&
+              targetMs < cached[0].time &&
+              (!registeredProvider || registeredProvider.hasMoreHistory(sym, tf))
+            ) {
+              const approxMissing = Math.ceil((cached[0].time - targetMs) / barStepMs);
+              const extra = Math.max(5000, Math.min(approxMissing + 500, 60000));
+              await ctx.chart.setMarket({ bars: cached.length + extra });
+              cached = registeredProvider?.getCachedBars(sym, tf) ?? [];
+            }
+
+            const vr = ctx.chart.getVisibleRange();
+            const span =
+              vr && Number.isFinite(vr.from) && Number.isFinite(vr.to) && vr.to > vr.from
+                ? vr.to - vr.from
+                : barStepMs * 120;
+
+            if (cached.length > 0 && targetMs < cached[0].time) {
+              const earliest = cached[0].time;
+              const earliestLabel = new Date(earliest).toISOString().slice(0, 16).replace('T', ' ');
+              ctx.chart.setVisibleRange({ from: earliest, to: earliest + span });
+              ctx.toast(`En eski mevcut bar (${earliestLabel} UTC) gösteriliyor`, 'info');
+            } else {
+              ctx.chart.setVisibleRange({
+                from: targetMs - span * 0.5,
+                to: targetMs + span * 0.5,
+              });
+            }
+          } catch {
+            ctx.toast('Belirtilen tarihe gidilemedi.', 'error');
+          } finally {
+            gotoBtn.disabled = false;
+            gotoBtn.textContent = 'Tarihe Git';
+          }
+        })();
+      });
+
       const bidAskBtn = document.createElement('button');
       bidAskBtn.type = 'button';
       bidAskBtn.className = 'vela-mt5-hud-btn';
@@ -303,7 +405,7 @@ export function registerMt5VelaPlugins(provider: Mt5Provider): void {
         refreshButtonStates();
       });
 
-      controls.append(bidAskBtn, spreadBtn);
+      controls.append(gotoForm, bidAskBtn, spreadBtn);
       root.append(spreadBadge, barSpreadBadge, historyBadge, controls);
 
       const undock = ctx.dockStrip(root, { position: 'above-bottombar' });
