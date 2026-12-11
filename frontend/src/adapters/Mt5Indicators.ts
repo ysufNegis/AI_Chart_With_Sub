@@ -1,0 +1,424 @@
+import {
+  registerIcon,
+  registerNativeIndicator,
+  registerWidgetAction,
+  registerWidgetAttachment,
+  type NativeIndicatorContext,
+  type SeriesPoint,
+  type WidgetContext,
+} from '@luxalgo/vela';
+import {
+  stripPrefix,
+  type Mt5Bar,
+  type Mt5Provider,
+  type Mt5Tick,
+} from '../providers/Mt5Provider';
+
+let registeredProvider: Mt5Provider | null = null;
+let pluginsRegistered = false;
+
+function registerMt5Icons(): void {
+  registerIcon(
+    'negischart-brand',
+    '<svg viewBox="0 0 18 18" width="16" height="16" fill="none"><path d="M3 3.5L9 14.5L15 3.5H12.2L9 9.5L5.8 3.5H3Z" fill="currentColor"/><path d="M9 2.8L9.9 4.5H8.1L9 2.8Z" fill="currentColor" opacity="0.7"/></svg>',
+  );
+  registerIcon(
+    'mt5-bidask',
+    '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 5h12M2 11h12"/><path d="M5 3v4M11 9v4"/></svg>',
+  );
+  registerIcon(
+    'mt5-spread',
+    '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 13h12"/><path d="M4 13V8M8 13V5M12 13V9"/></svg>',
+  );
+}
+
+function toggleNativeIndicator(ctx: WidgetContext, type: string): boolean {
+  const existing = ctx.chart.indicators().find((ind) => ind.nativeType === type);
+  if (existing) {
+    existing.remove();
+    return false;
+  }
+  ctx.chart.addNativeIndicator(type);
+  return true;
+}
+
+export function registerMt5VelaPlugins(provider: Mt5Provider): void {
+  registeredProvider = provider;
+  if (pluginsRegistered) {
+    return;
+  }
+  pluginsRegistered = true;
+  registerMt5Icons();
+
+  // 1. Live Bid / Ask priceLines overlay (legend: false => isolated from AI/user drawings & legend)
+  registerNativeIndicator({
+    type: 'mt5.bidask',
+    title: 'MT5 Bid / Ask',
+    shortTitle: 'Bid/Ask',
+    paneHint: 'price',
+    overlay: true,
+    legend: false,
+    catalog: false,
+    inputsSchema: () => [],
+    defaultInputs: () => ({}),
+    create: () => {
+      let indCtx: NativeIndicatorContext | null = null;
+      let unsubTick: (() => void) | null = null;
+      let lastKey = '';
+
+      const emitTick = (tick: Mt5Tick) => {
+        if (!indCtx) return;
+        const digits = Math.max(0, Math.min(8, tick.digits ?? 5));
+        const key = `${tick.bid}|${tick.ask}|${digits}`;
+        if (key === lastKey) return;
+        lastKey = key;
+        indCtx.emit({
+          priceLines: [
+            {
+              id: 'mt5-bid-line',
+              paneId: 'price',
+              price: tick.bid,
+              color: '#22c55e',
+              lineStyle: 'dashed',
+              width: 1,
+              title: `Bid ${tick.bid.toFixed(digits)}`,
+            },
+            {
+              id: 'mt5-ask-line',
+              paneId: 'price',
+              price: tick.ask,
+              color: '#ef4444',
+              lineStyle: 'dashed',
+              width: 1,
+              title: `Ask ${tick.ask.toFixed(digits)}`,
+            },
+          ],
+        });
+      };
+
+      return {
+        start(ctx) {
+          indCtx = ctx;
+          lastKey = '';
+          const sym = stripPrefix(ctx.symbol);
+          if (registeredProvider && sym) {
+            unsubTick = registeredProvider.subscribeTicks(sym, emitTick);
+            const current = registeredProvider.getLatestTick(sym);
+            if (current) {
+              emitTick(current);
+            }
+          }
+        },
+        onBars() {
+          if (!indCtx || !registeredProvider) return;
+          const sym = stripPrefix(indCtx.symbol);
+          const current = sym ? registeredProvider.getLatestTick(sym) : null;
+          if (current) {
+            emitTick(current);
+          }
+        },
+        onViewport() {},
+        setInputs() {},
+        suspend() {
+          unsubTick?.();
+          unsubTick = null;
+        },
+        resume() {
+          if (!indCtx || !registeredProvider) return;
+          lastKey = '';
+          const sym = stripPrefix(indCtx.symbol);
+          if (sym) {
+            unsubTick = registeredProvider.subscribeTicks(sym, emitTick);
+          }
+        },
+        stop() {
+          unsubTick?.();
+          unsubTick = null;
+          indCtx = null;
+          lastKey = '';
+        },
+      };
+    },
+  });
+
+  // 2. Historical bar-by-bar MT5 Spread sub-pane
+  registerNativeIndicator({
+    type: 'mt5.spread',
+    title: 'MT5 Spread (pts)',
+    shortTitle: 'MT5 Spread',
+    paneHint: 'new',
+    overlay: false,
+    legend: true,
+    catalog: true,
+    inputsSchema: () => [],
+    defaultInputs: () => ({}),
+    create: () => {
+      let indCtx: NativeIndicatorContext | null = null;
+
+      const emitSpread = () => {
+        if (!indCtx) return;
+        const sym = stripPrefix(indCtx.symbol);
+        const tf = indCtx.timeframe;
+        const bars = indCtx.bars();
+        const points: SeriesPoint[] = bars.map((b) => {
+          const fromCache = registeredProvider?.getBarSpread(sym, tf, b.time);
+          const raw = fromCache ?? (b as Mt5Bar).spread ?? null;
+          return {
+            time: b.time,
+            value: typeof raw === 'number' && Number.isFinite(raw) ? raw : null,
+          };
+        });
+        indCtx.emit({
+          series: [
+            {
+              id: 'mt5-spread-pts',
+              title: 'Spread (pts)',
+              paneId: 'study',
+              kind: 'histogram',
+              points,
+              style: {
+                color: '#f59e0b',
+                width: 1,
+                lineStyle: 'solid',
+                base: 0,
+              },
+            },
+          ],
+        });
+      };
+
+      return {
+        start(ctx) {
+          indCtx = ctx;
+          emitSpread();
+        },
+        onBars() {
+          emitSpread();
+        },
+        onViewport() {},
+        setInputs() {},
+        suspend() {},
+        resume() {
+          emitSpread();
+        },
+        stop() {
+          indCtx = null;
+        },
+      };
+    },
+  });
+
+  // 3. Topbar brand + actions to toggle Bid/Ask lines and MT5 Spread sub-pane
+  registerWidgetAction({
+    id: 'negischart-brand-action',
+    target: 'topbar',
+    align: 'left',
+    order: 0,
+    icon: 'negischart-brand',
+    label: 'NegisChart',
+    run: (ctx) => {
+      ctx.toast('NegisChart · MT5 Terminal', 'info');
+    },
+  });
+
+  registerWidgetAction({
+    id: 'mt5-toggle-bidask',
+    target: 'topbar',
+    align: 'right',
+    order: 10,
+    icon: 'mt5-bidask',
+    label: 'Bid/Ask Çizgileri',
+    run: (ctx) => {
+      const added = toggleNativeIndicator(ctx, 'mt5.bidask');
+      ctx.toast(added ? 'Bid / Ask çizgileri açıldı' : 'Bid / Ask çizgileri kapatıldı', 'info');
+    },
+  });
+
+  registerWidgetAction({
+    id: 'mt5-toggle-spread',
+    target: 'topbar',
+    align: 'right',
+    order: 11,
+    icon: 'mt5-spread',
+    label: 'MT5 Spread',
+    run: (ctx) => {
+      const added = toggleNativeIndicator(ctx, 'mt5.spread');
+      ctx.toast(added ? 'MT5 Spread alt paneli açıldı' : 'MT5 Spread alt paneli kapatıldı', 'info');
+    },
+  });
+
+  // 4. Live Spread & Deep-History HUD strip docked inside Vela shell
+  registerWidgetAttachment({
+    id: 'mt5-live-hud',
+    mount(ctx) {
+      const root = document.createElement('div');
+      root.className = 'vela-mt5-hud';
+      root.setAttribute('data-testid', 'mt5-live-hud');
+
+      const spreadBadge = document.createElement('span');
+      spreadBadge.className = 'vela-mt5-hud-badge';
+      spreadBadge.setAttribute('data-testid', 'mt5-spread-badge');
+      spreadBadge.textContent = 'Bid: -- | Ask: -- | Spread: -- pts';
+
+      const barSpreadBadge = document.createElement('span');
+      barSpreadBadge.className = 'vela-mt5-hud-item';
+      barSpreadBadge.setAttribute('data-testid', 'mt5-crosshair-spread');
+      barSpreadBadge.textContent = 'Bar Spread: --';
+
+      const historyBadge = document.createElement('span');
+      historyBadge.className = 'vela-mt5-hud-item vela-mt5-hud-history';
+      historyBadge.setAttribute('data-testid', 'mt5-history-status');
+      historyBadge.textContent = 'Geçmiş: yükleniyor...';
+
+      const controls = document.createElement('div');
+      controls.className = 'vela-mt5-hud-controls';
+
+      const bidAskBtn = document.createElement('button');
+      bidAskBtn.type = 'button';
+      bidAskBtn.className = 'vela-mt5-hud-btn';
+      bidAskBtn.setAttribute('data-testid', 'toggle-bidask-btn');
+      bidAskBtn.textContent = 'Bid/Ask';
+
+      const spreadBtn = document.createElement('button');
+      spreadBtn.type = 'button';
+      spreadBtn.className = 'vela-mt5-hud-btn';
+      spreadBtn.setAttribute('data-testid', 'toggle-spread-btn');
+      spreadBtn.textContent = 'MT5 Spread';
+
+      const refreshButtonStates = () => {
+        const inds = ctx.chart.indicators();
+        const hasBidAsk = inds.some((i) => i.nativeType === 'mt5.bidask');
+        const hasSpread = inds.some((i) => i.nativeType === 'mt5.spread');
+        bidAskBtn.classList.toggle('is-active', hasBidAsk);
+        spreadBtn.classList.toggle('is-active', hasSpread);
+      };
+
+      bidAskBtn.addEventListener('click', () => {
+        toggleNativeIndicator(ctx, 'mt5.bidask');
+        refreshButtonStates();
+      });
+
+      spreadBtn.addEventListener('click', () => {
+        toggleNativeIndicator(ctx, 'mt5.spread');
+        refreshButtonStates();
+      });
+
+      controls.append(bidAskBtn, spreadBtn);
+      root.append(spreadBadge, barSpreadBadge, historyBadge, controls);
+
+      const undock = ctx.dockStrip(root, { position: 'above-bottombar' });
+
+      let unsubTick: (() => void) | null = null;
+      let genesisReached = false;
+      let loadedBars = 0;
+      let earliestTime = 0;
+
+      const updateHistoryLabel = () => {
+        const sym = stripPrefix(ctx.symbol);
+        const tf = ctx.timeframe;
+        const hasMore = registeredProvider ? registeredProvider.hasMoreHistory(sym, tf) : true;
+        const earliestStr =
+          earliestTime > 0
+            ? new Date(earliestTime).toISOString().slice(0, 16).replace('T', ' ')
+            : '--';
+        if (genesisReached || !hasMore) {
+          historyBadge.textContent = `${loadedBars} bar • ${earliestStr} • En eski MT5 barına ulaşıldı`;
+          historyBadge.classList.add('is-genesis');
+        } else {
+          historyBadge.textContent = `${loadedBars} bar • ${earliestStr}`;
+          historyBadge.classList.remove('is-genesis');
+        }
+      };
+
+      const renderTick = (tick: Mt5Tick | null) => {
+        if (!tick) {
+          spreadBadge.textContent = 'Bid: -- | Ask: -- | Spread: -- pts';
+          return;
+        }
+        const d = Math.max(0, Math.min(8, tick.digits ?? 5));
+        spreadBadge.textContent = `Bid: ${tick.bid.toFixed(d)} | Ask: ${tick.ask.toFixed(d)} | Spread: ${tick.spread_points} pts`;
+      };
+
+      const bindSymbolTicks = () => {
+        unsubTick?.();
+        const sym = stripPrefix(ctx.symbol);
+        if (registeredProvider && sym) {
+          renderTick(registeredProvider.getLatestTick(sym));
+          unsubTick = registeredProvider.subscribeTicks(sym, renderTick);
+        } else {
+          renderTick(null);
+        }
+      };
+
+      bindSymbolTicks();
+      refreshButtonStates();
+
+      const unsubMarket = ctx.chart.on('market:changed', () => {
+        genesisReached = false;
+        loadedBars = 0;
+        earliestTime = 0;
+        barSpreadBadge.textContent = 'Bar Spread: --';
+        bindSymbolTicks();
+        updateHistoryLabel();
+        refreshButtonStates();
+      });
+
+      const unsubProgress = ctx.chart.on('history:progress', (p) => {
+        loadedBars = p.loaded;
+        const sym = stripPrefix(ctx.symbol);
+        const cached = registeredProvider?.getCachedBars(sym, ctx.timeframe) ?? [];
+        if (cached.length > 0) {
+          earliestTime = cached[0].time;
+        }
+        updateHistoryLabel();
+      });
+
+      const unsubComplete = ctx.chart.on('history:complete', (p) => {
+        loadedBars = p.barsLoaded;
+        earliestTime = p.oldestTime;
+        genesisReached = p.reason === 'genesis';
+        updateHistoryLabel();
+      });
+
+      const unsubExhausted = registeredProvider?.onHistoryExhausted((info) => {
+        if (
+          info.symbol.toUpperCase() === stripPrefix(ctx.symbol).toUpperCase() &&
+          info.timeframe === ctx.timeframe
+        ) {
+          genesisReached = true;
+          updateHistoryLabel();
+        }
+      });
+
+      const unsubIndAdd = ctx.chart.on('indicator:added', refreshButtonStates);
+      const unsubIndRem = ctx.chart.on('indicator:removed', refreshButtonStates);
+
+      const unsubCrosshair = ctx.chart.renderer.onCrosshairMove((ev) => {
+        const barTime = ev.ohlc?.time ?? ev.time;
+        if (!barTime || !registeredProvider) {
+          barSpreadBadge.textContent = 'Bar Spread: --';
+          return;
+        }
+        const spread = registeredProvider.getBarSpread(
+          stripPrefix(ctx.symbol),
+          ctx.timeframe,
+          barTime,
+        );
+        barSpreadBadge.textContent =
+          spread !== null ? `Bar Spread: ${spread} pts` : 'Bar Spread: --';
+      });
+
+      return () => {
+        unsubTick?.();
+        unsubMarket();
+        unsubProgress();
+        unsubComplete();
+        unsubExhausted?.();
+        unsubIndAdd();
+        unsubIndRem();
+        unsubCrosshair();
+        undock();
+      };
+    },
+  });
+}

@@ -1,0 +1,1 @@
+"""NegisChart FastAPI backend package."""

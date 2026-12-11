@@ -1,0 +1,215 @@
+import { useEffect, useRef } from 'react';
+import type { VelaTheme } from '@luxalgo/vela';
+import { VelaWorkspace } from '@luxalgo/vela/workspace';
+import { registerAiSidePanel } from '../adapters/AiSidePanel';
+import { registerMt5VelaPlugins } from '../adapters/Mt5Indicators';
+import { ActionDispatcher } from '../engine/ActionDispatcher';
+import { ChartRpcClient } from '../engine/ChartRpcClient';
+import { PineManager, createPineWorkerEngine } from '../engine/PineManager';
+import { tradeSignalStore } from '../engine/TradeSignalStore';
+import {
+  MT5_SUPPORTED_TIMEFRAMES,
+  Mt5Provider,
+  stripPrefix,
+} from '../providers/Mt5Provider';
+
+const NEGIS_OBSIDIAN_THEME: VelaTheme = {
+  background: '#0e1014',
+  textColor: '#9ca3af',
+  gridColor: 'rgba(255, 255, 255, 0.04)',
+  borderColor: '#1f232b',
+  upColor: '#089981',
+  downColor: '#f23645',
+  fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
+};
+
+export interface WorkspaceShellProps {
+  provider: Mt5Provider;
+  pineManager: PineManager;
+  initialSymbol: string;
+  initialTimeframe: string;
+}
+
+export function WorkspaceShell({
+  provider,
+  pineManager,
+  initialSymbol,
+  initialTimeframe,
+}: WorkspaceShellProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const initialSymbolRef = useRef(initialSymbol);
+  const initialTimeframeRef = useRef(initialTimeframe);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) {
+      return;
+    }
+
+    let workspaceRef: VelaWorkspace | null = null;
+    let dispatcherRef: ActionDispatcher | null = null;
+    let rpcClientRef: ChartRpcClient | null = null;
+
+    tradeSignalStore.bindProvider(provider);
+    registerMt5VelaPlugins(provider);
+    registerAiSidePanel({
+      provider,
+      pineManager,
+      getDispatcher: () => dispatcherRef,
+      onClaimRpcFocus: () => rpcClientRef?.claimFocus(),
+    });
+
+    const workspace = new VelaWorkspace(el, {
+      providers: {
+        mt5: () => provider,
+      },
+      engines: {
+        pine: () => createPineWorkerEngine(),
+      },
+      symbol: initialSymbolRef.current,
+      timeframe: initialTimeframeRef.current,
+      bars: 3000,
+      timeframes: [...MT5_SUPPORTED_TIMEFRAMES],
+      layout: '1',
+      live: true,
+      volume: true,
+      drawingToolbar: true,
+      statusline: true,
+      watermark: true,
+      bottombar: true,
+      sidebar: true,
+      theme: NEGIS_OBSIDIAN_THEME,
+      persist: false,
+    });
+    workspaceRef = workspace;
+
+    const dispatcher = new ActionDispatcher({
+      getChart: () => workspaceRef?.chart ?? null,
+      provider,
+      pineManager,
+      signalStore: tradeSignalStore,
+    });
+    dispatcherRef = dispatcher;
+
+    const rpcClient = new ChartRpcClient(dispatcher);
+    rpcClientRef = rpcClient;
+    rpcClient.connect();
+
+    let oldestTime = 0;
+    let newestTime = 0;
+    let barsLoaded = 0;
+    let genesisReached = false;
+    let backfillInFlight = false;
+
+    const refreshCachedBounds = () => {
+      const sym = stripPrefix(workspace.chart.market.symbol ?? '');
+      const tf = workspace.chart.market.timeframe ?? '';
+      const cached = sym && tf ? provider.getCachedBars(sym, tf) : [];
+      if (cached.length > 0) {
+        oldestTime = cached[0].time;
+        newestTime = cached[cached.length - 1].time;
+      }
+      return cached;
+    };
+
+    const unsubLoadStart = workspace.chart.on('load:start', () => {
+      oldestTime = 0;
+      newestTime = 0;
+      barsLoaded = 0;
+      genesisReached = false;
+      backfillInFlight = false;
+    });
+
+    const unsubHistoryProgress = workspace.chart.on('history:progress', (payload) => {
+      barsLoaded = payload.loaded;
+      refreshCachedBounds();
+    });
+
+    const unsubHistoryComplete = workspace.chart.on('history:complete', (payload) => {
+      oldestTime = payload.oldestTime;
+      barsLoaded = payload.barsLoaded;
+      genesisReached = payload.reason === 'genesis';
+      backfillInFlight = false;
+      refreshCachedBounds();
+      if (payload.reason === 'depth' && !genesisReached) {
+        const vr = workspace.chart.getVisibleRange();
+        if (vr && Number.isFinite(vr.from)) {
+          maybeBackfillMore(vr.from);
+        }
+      }
+    });
+
+    const maybeBackfillMore = (visibleFromMs: number) => {
+      const sym = stripPrefix(workspace.chart.market.symbol ?? '');
+      const tf = workspace.chart.market.timeframe ?? '';
+      if (
+        backfillInFlight ||
+        genesisReached ||
+        oldestTime <= 0 ||
+        barsLoaded <= 0 ||
+        !provider.hasMoreHistory(sym, tf)
+      ) {
+        return;
+      }
+
+      const cached = provider.getCachedBars(sym, tf);
+      const barStepMs =
+        cached.length >= 2
+          ? Math.max(60_000, cached[cached.length - 1].time - cached[cached.length - 2].time)
+          : 3_600_000;
+      const loadedSpan = Math.max(0, newestTime - oldestTime);
+      const triggerEdge = oldestTime + Math.max(loadedSpan * 0.25, barStepMs * 300);
+
+      if (visibleFromMs <= triggerEdge) {
+        backfillInFlight = true;
+        void workspace.chart.setMarket({ bars: barsLoaded + 5000 }).catch(() => {
+          backfillInFlight = false;
+        });
+      }
+    };
+
+    const unsubViewport = workspace.chart.on('viewport:changed', (payload) => {
+      maybeBackfillMore(payload.from);
+    });
+
+    let disposed = false;
+    void workspace.chart.ready().then(() => {
+      if (disposed) return;
+      const hasBidAsk = workspace.chart
+        .indicators()
+        .some((ind) => ind.nativeType === 'mt5.bidask');
+      if (!hasBidAsk) {
+        workspace.chart.addNativeIndicator('mt5.bidask');
+      }
+      try {
+        workspace.context().togglePanel('ai-assistant', true);
+      } catch {
+        // Ignore if panel dock is unavailable in current layout
+      }
+    });
+
+    const resizeObserver = new ResizeObserver(() => {
+      workspace.resize();
+    });
+    resizeObserver.observe(el);
+
+    return () => {
+      disposed = true;
+      resizeObserver.disconnect();
+      unsubLoadStart();
+      unsubHistoryProgress();
+      unsubHistoryComplete();
+      unsubViewport();
+      rpcClient.disconnect();
+      workspace.destroy();
+    };
+  }, [provider, pineManager]);
+
+  return (
+    <div
+      ref={containerRef}
+      data-testid="vela-workspace-container"
+      className="vela-workspace-host"
+    />
+  );
+}
