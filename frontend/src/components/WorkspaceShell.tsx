@@ -3,6 +3,7 @@ import type { VelaTheme } from '@luxalgo/vela';
 import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { registerAiSidePanel } from '../adapters/AiSidePanel';
 import { registerMt5VelaPlugins } from '../adapters/Mt5Indicators';
+import { registerPineEditorPanel } from '../adapters/PineEditorPanel';
 import { ActionDispatcher } from '../engine/ActionDispatcher';
 import { ChartRpcClient } from '../engine/ChartRpcClient';
 import { PineManager, createPineWorkerEngine } from '../engine/PineManager';
@@ -52,6 +53,7 @@ export function WorkspaceShell({
 
     tradeSignalStore.bindProvider(provider);
     registerMt5VelaPlugins(provider);
+    registerPineEditorPanel({ pineManager });
     registerAiSidePanel({
       provider,
       pineManager,
