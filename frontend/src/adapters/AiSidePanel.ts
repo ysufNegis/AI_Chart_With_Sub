@@ -311,26 +311,38 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
       tabBar.append(chatTabBtn, historyTabBtn);
       tabBarWrap.appendChild(tabBar);
 
-      // "Tüm sohbetler" view (replaces native <select> dropdown)
+      // "Tüm sohbetler" view (matches Vela All Chats screenshot 1:1)
       const historyView = document.createElement('div');
       historyView.className = 'nc-ai-history-view';
       historyView.hidden = true;
 
-      const historyHeader = document.createElement('div');
-      historyHeader.className = 'nc-ai-history-head';
-      const historyTitle = document.createElement('span');
-      historyTitle.textContent = L('Geçmiş Sohbetler', 'Chat History');
+      const historySearchWrap = document.createElement('div');
+      historySearchWrap.className = 'nc-ai-hist-search-wrap';
+      historySearchWrap.innerHTML =
+        '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.8"/><path d="M10.6 10.6L14 14"/></svg>';
+      const historySearchInput = document.createElement('input');
+      historySearchInput.type = 'search';
+      historySearchInput.className = 'nc-ai-hist-search';
+      historySearchInput.placeholder = L(
+        "Sohbetlerde ve script'lerde ara...",
+        'Search chats and scripts...',
+      );
+      historySearchWrap.appendChild(historySearchInput);
+
       const historyNewBtn = document.createElement('button');
       historyNewBtn.type = 'button';
-      historyNewBtn.className = 'nc-ai-history-new-btn';
-      historyNewBtn.textContent = L('+ Yeni sohbet', '+ New chat');
-      historyHeader.append(historyTitle, historyNewBtn);
+      historyNewBtn.className = 'nc-ai-hist-new-row';
+      historyNewBtn.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2-7.5 7.5H4v-2l7.5-7.5z"/><path d="M2.5 13.5h11"/></svg><span>${L('Yeni sohbet', 'New chat')}</span>`;
+
+      const foldersHead = document.createElement('div');
+      foldersHead.className = 'nc-ai-hist-section-head';
+      foldersHead.innerHTML = `<span>${L('KLASÖRLER', 'FOLDERS')}</span><span class="nc-ai-hist-plus">+</span>`;
 
       const historyList = document.createElement('div');
       historyList.className = 'nc-ai-history-list';
       historyList.setAttribute('data-testid', 'ai-session-select');
 
-      historyView.append(historyHeader, historyList);
+      historyView.append(historySearchWrap, historyNewBtn, foldersHead, historyList);
 
       let activeTab: 'chat' | 'history' = 'chat';
       const setActiveTab = (tab: 'chat' | 'history') => {
@@ -340,9 +352,11 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
         chatTabBtn.setAttribute('aria-selected', isChat ? 'true' : 'false');
         historyTabBtn.classList.toggle('is-active', !isChat);
         historyTabBtn.setAttribute('aria-selected', !isChat ? 'true' : 'false');
+        usageStrip.hidden = !isChat;
         conversation.el.hidden = !isChat;
         promptHost.hidden = !isChat;
         historyView.hidden = isChat;
+        syncEmptyLayout();
       };
 
       chatTabBtn.addEventListener('click', () => setActiveTab('chat'));
@@ -378,87 +392,144 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
       recentCard.hidden = true;
 
       const updateRecentCard = () => {
-        const latest = sessions[0];
-        if (!latest) {
+        const activeScripts = currentDeps?.pineManager.listActive() ?? [];
+        const latestScript = activeScripts[activeScripts.length - 1];
+        const latestChat = sessions[0];
+        if (!latestScript && !latestChat) {
           recentCard.hidden = true;
           return;
         }
-        const cleanTitle = (latest.title || L('Sohbet', 'Chat')).trim().replace(/\s+/g, ' ');
         recentCard.replaceChildren();
         const k = document.createElement('span');
         k.className = 'nc-ai-recent-k';
-        k.textContent = L('Son sohbetiniz', 'Recent chat');
         const v = document.createElement('span');
         v.className = 'nc-ai-recent-v';
-        v.textContent = cleanTitle.length > 38 ? `${cleanTitle.slice(0, 38)}…` : cleanTitle;
+        if (latestScript) {
+          k.textContent = L('Son oluşturduğunuz script', 'Last created script');
+          const t = latestScript.title.trim();
+          v.textContent = t.length > 42 ? `${t.slice(0, 42)}…` : t;
+          recentCard.onclick = () => {
+            ctx.togglePanel('pine-editor', true);
+          };
+        } else if (latestChat) {
+          k.textContent = L('Son sohbetiniz', 'Recent chat');
+          const cleanTitle = (latestChat.title || L('Sohbet', 'Chat')).trim().replace(/\s+/g, ' ');
+          v.textContent = cleanTitle.length > 42 ? `${cleanTitle.slice(0, 42)}…` : cleanTitle;
+          recentCard.onclick = () => {
+            void loadSessionMessages(latestChat.id);
+          };
+        }
         const arrow = document.createElement('span');
         arrow.className = 'nc-ai-recent-arrow';
         arrow.textContent = '›';
-        const row = document.createElement('div');
-        row.className = 'nc-ai-recent-row';
-        row.append(v, arrow);
-        recentCard.append(k, row);
-        recentCard.onclick = () => {
-          void loadSessionMessages(latest.id);
-        };
+        const contentCol = document.createElement('div');
+        contentCol.className = 'nc-ai-recent-col';
+        contentCol.append(k, v);
+        recentCard.append(contentCol, arrow);
         recentCard.hidden = false;
+      };
+
+      const bucketLabelForSession = (rawDate?: number | string): string => {
+        if (rawDate === undefined || rawDate === null) return L('GEÇEN HAFTA', 'LAST WEEK');
+        const ts = typeof rawDate === 'number' ? (rawDate < 1e12 ? rawDate * 1000 : rawDate) : Date.parse(rawDate);
+        if (!Number.isFinite(ts)) return L('GEÇEN HAFTA', 'LAST WEEK');
+        const diffDays = (Date.now() - ts) / 86_400_000;
+        if (diffDays < 1) return L('BUGÜN', 'TODAY');
+        if (diffDays < 2) return L('DÜN', 'YESTERDAY');
+        if (diffDays < 8) return L('GEÇEN HAFTA', 'LAST WEEK');
+        return L('DAHA ESKİ', 'OLDER');
       };
 
       const renderSessionOptions = (activeId: string) => {
         historyList.replaceChildren();
         updateRecentCard();
 
-        if (sessions.length === 0) {
+        const q = historySearchInput.value.trim().toLowerCase();
+        const filtered = q
+          ? sessions.filter((s) => (s.title || '').toLowerCase().includes(q))
+          : sessions;
+
+        if (filtered.length === 0) {
           const emptyList = document.createElement('div');
           emptyList.className = 'nc-ai-history-empty';
-          emptyList.textContent = L('Henüz kayıtlı sohbet yok.', 'No saved chats yet.');
+          emptyList.textContent = q
+            ? L('Aramanızla eşleşen sohbet yok.', 'No matching chats found.')
+            : L('Henüz kayıtlı sohbet yok.', 'No saved chats yet.');
           historyList.appendChild(emptyList);
           return;
         }
 
-        for (const s of sessions) {
-          const row = document.createElement('div');
-          row.className = `nc-ai-history-item${s.id === activeId ? ' is-active' : ''}`;
+        const groups = new Map<string, BackendChatSession[]>();
+        for (const s of filtered) {
+          const bucket = bucketLabelForSession(s.updated_at);
+          const arr = groups.get(bucket) ?? [];
+          arr.push(s);
+          groups.set(bucket, arr);
+        }
 
-          const openBtn = document.createElement('button');
-          openBtn.type = 'button';
-          openBtn.className = 'nc-ai-history-open';
-          const cleanTitle = (s.title || L('Sohbet', 'Chat')).trim().replace(/\s+/g, ' ');
-          openBtn.textContent = cleanTitle.length > 48 ? `${cleanTitle.slice(0, 48)}…` : cleanTitle;
-          openBtn.addEventListener('click', () => {
-            void loadSessionMessages(s.id);
-            setActiveTab('chat');
-          });
+        for (const [label, items] of groups.entries()) {
+          const groupTitle = document.createElement('div');
+          groupTitle.className = 'nc-ai-hist-group-lbl';
+          groupTitle.textContent = label;
+          historyList.appendChild(groupTitle);
 
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'nc-ai-history-del';
-          delBtn.title = L('Sohbeti sil', 'Delete chat');
-          delBtn.innerHTML =
-            '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 4.5h9M6 4.5V3h4v1.5M5 4.5l.5 8h5l.5-8"/></svg>';
-          delBtn.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            void (async () => {
-              try {
-                const resp = await fetch(`/api/ai/sessions/${encodeURIComponent(s.id)}`, {
-                  method: 'DELETE',
-                });
-                if (resp.ok) {
-                  if (s.id === sessionId) {
-                    startNewChat();
+          for (const s of items) {
+            const row = document.createElement('div');
+            row.className = `nc-ai-history-item${s.id === activeId ? ' is-active' : ''}`;
+
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button';
+            openBtn.className = 'nc-ai-history-open';
+            const cleanTitle = (s.title || L('Sohbet', 'Chat')).trim().replace(/\s+/g, ' ');
+            const titleDiv = document.createElement('div');
+            titleDiv.className = 'nc-ai-hist-item-title';
+            titleDiv.textContent = cleanTitle.length > 48 ? `${cleanTitle.slice(0, 48)}…` : cleanTitle;
+            openBtn.appendChild(titleDiv);
+
+            if (s.model) {
+              const subDiv = document.createElement('div');
+              subDiv.className = 'nc-ai-hist-item-sub';
+              subDiv.textContent = s.model;
+              openBtn.appendChild(subDiv);
+            }
+
+            openBtn.addEventListener('click', () => {
+              void loadSessionMessages(s.id);
+              setActiveTab('chat');
+            });
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'nc-ai-history-del';
+            delBtn.title = L('Sohbeti sil', 'Delete chat');
+            delBtn.innerHTML =
+              '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 4.5h9M6 4.5V3h4v1.5M5 4.5l.5 8h5l.5-8"/></svg>';
+            delBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              void (async () => {
+                try {
+                  const resp = await fetch(`/api/ai/sessions/${encodeURIComponent(s.id)}`, {
+                    method: 'DELETE',
+                  });
+                  if (resp.ok) {
+                    if (s.id === sessionId) {
+                      startNewChat();
+                    }
+                    await refreshSessions();
                   }
-                  await refreshSessions();
+                } catch {
+                  ctx.toast(L('Sohbet silinemedi.', 'Failed to delete chat.'), 'error');
                 }
-              } catch {
-                ctx.toast(L('Sohbet silinemedi.', 'Failed to delete chat.'), 'error');
-              }
-            })();
-          });
+              })();
+            });
 
-          row.append(openBtn, delBtn);
-          historyList.appendChild(row);
+            row.append(openBtn, delBtn);
+            historyList.appendChild(row);
+          }
         }
       };
+
+      historySearchInput.addEventListener('input', () => renderSessionOptions(sessionId));
 
       const refreshSessions = async (): Promise<BackendChatSession[]> => {
         try {
@@ -512,6 +583,8 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
             }
           }
           renderSessionOptions(sessionId);
+          hasMessages = msgs.length > 0;
+          syncEmptyLayout();
           conversation.scrollToEnd();
         } catch {
           ctx.toast(L('Sohbet geçmişi yüklenemedi.', 'Failed to load chat history.'), 'error');
@@ -523,47 +596,80 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
       signalsHost.className = 'vela-ai-signals-host';
       signalsHost.setAttribute('data-testid', 'ai-signals-host');
 
-      // Custom NegisChart Empty State (centered geometric mark + greeting + quick actions + recent card)
+      // Vela-exact Empty Hero (centered V mark + greeting; composer centers cleanly below it)
       const emptyStateEl = document.createElement('div');
       emptyStateEl.className = 'nc-ai-empty';
 
       const emptyIcon = document.createElement('div');
       emptyIcon.className = 'nc-ai-empty-mark';
       emptyIcon.innerHTML =
-        '<svg viewBox="0 0 28 28" width="28" height="28" fill="none"><path d="M4.5 5.5L14 23l9.5-17.5h-4.4L14 15.2 8.9 5.5H4.5z" fill="currentColor"/><path d="M14 4.5l1.3 2.5h-2.6L14 4.5z" fill="currentColor" opacity="0.65"/></svg>';
+        '<svg viewBox="0 0 28 28" width="30" height="30" fill="none"><path d="M4.5 5.5L14 23l9.5-17.5h-4.4L14 15.2 8.9 5.5H4.5z" fill="currentColor"/><path d="M14 4.5l1.3 2.5h-2.6L14 4.5z" fill="currentColor" opacity="0.7"/></svg>';
 
       const emptyTitle = document.createElement('div');
       emptyTitle.className = 'nc-ai-empty-title';
-      emptyTitle.textContent = L('Hazır olduğunuzda buradayım', 'Ready when you are');
+      emptyTitle.textContent = L('Hazır olduğunuzda\nburadayım', 'Ready when\nyou are');
 
-      const emptySub = document.createElement('div');
-      emptySub.className = 'nc-ai-empty-desc';
-      emptySub.textContent = L(
-        'NegisChart AI · Grafik analizi, TP/SL sinyali veya Pine Script',
-        'NegisChart AI · Chart analysis, TP/SL signals, or Pine Script',
-      );
+      emptyStateEl.append(emptyIcon, emptyTitle);
 
-      const quickPrompts = document.createElement('div');
-      quickPrompts.className = 'nc-ai-quick-prompts';
-      const quickSamples = [
-        L('Grafiği analiz et, long/short sinyal üret', 'Analyze the chart and generate a long/short signal'),
-        L('RSI + EMA kesişim stratejisi yaz', 'Write an RSI + EMA crossover strategy'),
-        L('Önemli destek ve dirençleri çiz', 'Draw key support and resistance levels'),
+      // "Deneyin: Strateji" pill + "Son oluşturduğunuz script" card (shown under centered composer when empty)
+      const heroFooter = document.createElement('div');
+      heroFooter.className = 'nc-ai-hero-footer';
+
+      const tryPresets: Array<{ label: string; prompt: string }> = [
+        {
+          label: L('Strateji', 'Strategy'),
+          prompt: L('RSI + EMA kesişim stratejisi yaz ve backtest et', 'Write and backtest an RSI + EMA crossover strategy'),
+        },
+        {
+          label: L('TP/SL Analiz', 'TP/SL Analysis'),
+          prompt: L('Grafiği analiz et, long/short sinyal ve TP/SL çiz', 'Analyze the chart and draw a long/short TP/SL setup'),
+        },
+        {
+          label: L('Destek / Direnç', 'Support / Resistance'),
+          prompt: L('Grafikteki en önemli destek ve direnç seviyelerini çiz', 'Draw the key support and resistance levels on the chart'),
+        },
       ];
-      for (const sample of quickSamples) {
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = 'nc-ai-quick-chip';
-        chip.textContent = sample;
-        chip.addEventListener('click', () => {
-          promptInput.textarea.value = sample;
-          promptInput.textarea.dispatchEvent(new Event('input', { bubbles: true }));
-          promptInput.textarea.focus();
-        });
-        quickPrompts.appendChild(chip);
-      }
+      let tryIdx = 0;
 
-      emptyStateEl.append(emptyIcon, emptyTitle, emptySub, quickPrompts, recentCard);
+      const tryPill = document.createElement('div');
+      tryPill.className = 'nc-ai-try-pill';
+
+      const tryMainBtn = document.createElement('button');
+      tryMainBtn.type = 'button';
+      tryMainBtn.className = 'nc-ai-try-main';
+
+      const tryCycleBtn = document.createElement('button');
+      tryCycleBtn.type = 'button';
+      tryCycleBtn.className = 'nc-ai-try-cycle';
+      tryCycleBtn.title = L('Diğer öneri', 'Next suggestion');
+      tryCycleBtn.textContent = '⌄';
+
+      const renderTryPill = () => {
+        const item = tryPresets[tryIdx];
+        tryMainBtn.innerHTML = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v2M8 11.5v2M2.5 8h2M11.5 8h2"/></svg><span>${L('Deneyin:', 'Try:')} <strong>${item.label}</strong></span>`;
+      };
+      renderTryPill();
+
+      tryMainBtn.addEventListener('click', () => {
+        const item = tryPresets[tryIdx];
+        promptInput.textarea.value = item.prompt;
+        promptInput.textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        promptInput.textarea.focus();
+      });
+      tryCycleBtn.addEventListener('click', () => {
+        tryIdx = (tryIdx + 1) % tryPresets.length;
+        renderTryPill();
+      });
+
+      tryPill.append(tryMainBtn, tryCycleBtn);
+      heroFooter.append(tryPill, recentCard);
+
+      let hasMessages = false;
+      const syncEmptyLayout = () => {
+        const isEmptyChat = activeTab === 'chat' && !hasMessages;
+        body.classList.toggle('is-empty-chat', isEmptyChat);
+        heroFooter.hidden = !isEmptyChat;
+      };
 
       // Native @luxalgo/vela-ui AI Conversation
       const conversation: AiConversationHandle = createAiConversation({
@@ -617,6 +723,8 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
 
         const userMsg = createChatMessage('user', cleanText);
         conversation.append(userMsg.el);
+        hasMessages = true;
+        syncEmptyLayout();
 
         activeTools.clear();
         activeToolsGroup = null;
@@ -1033,8 +1141,9 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
       });
       void loadUsageQuota(false);
 
-      promptHost.append(watchBar, promptInput.el, disclaimer);
+      promptHost.append(watchBar, promptInput.el, heroFooter, disclaimer);
       body.append(tabBarWrap, usageStrip, signalsHost, historyView, conversation.el, promptHost);
+      syncEmptyLayout();
 
       const startNewChat = () => {
         if (isStreaming) {
@@ -1044,6 +1153,8 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
         setLastSessionId(null);
         clearTypingIndicator();
         conversation.clear();
+        hasMessages = false;
+        syncEmptyLayout();
         activeMsg = null;
         activeResponse = null;
         activeToolsGroup = null;

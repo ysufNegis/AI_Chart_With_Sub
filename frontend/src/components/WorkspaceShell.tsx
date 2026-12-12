@@ -27,10 +27,10 @@ import {
 } from '../providers/Mt5Provider';
 
 const NEGIS_OBSIDIAN_THEME: VelaTheme = {
-  background: '#0e1014',
-  textColor: '#9ca3af',
-  gridColor: 'rgba(255, 255, 255, 0.04)',
-  borderColor: '#1f232b',
+  background: '#0b0c0e',
+  textColor: '#8b92a0',
+  gridColor: 'rgba(255, 255, 255, 0.025)',
+  borderColor: '#1a1d24',
   upColor: '#089981',
   downColor: '#f23645',
   fontFamily: 'Inter, system-ui, -apple-system, sans-serif',

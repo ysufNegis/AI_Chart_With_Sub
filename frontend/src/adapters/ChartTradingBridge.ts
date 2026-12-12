@@ -65,16 +65,43 @@ export function mountChartTradingBridge(
   // Reverse lookup from Vela drawing id -> DrawingBinding
   const bindingsByDrawingId = new Map<string, DrawingBinding>();
 
-  // --- Floating TradingView Instant Buy/Sell Widget ---
+  // --- Floating Vela-style Compact Buy/Sell Card ---
   const widget = document.createElement('div');
   widget.className = 'nc-trade-float';
   widget.setAttribute('data-testid', 'instant-trade-bar');
+
+  const topStrip = document.createElement('div');
+  topStrip.className = 'nc-trade-card-head';
+
+  const dragHandle = document.createElement('div');
+  dragHandle.className = 'nc-replay-drag';
+  dragHandle.title = L('Sürükle', 'Drag');
+  dragHandle.textContent = '⋮⋮';
+
+  const modeTag = document.createElement('span');
+  modeTag.className = 'nc-trade-mode-pill';
+  modeTag.textContent = L('Sanal İşlem', 'Paper Trade');
+
+  const simDot = document.createElement('span');
+  simDot.className = 'nc-trade-sim-dot';
+  simDot.textContent = L('● Simülasyon', '● Simulation');
+
+  const collapseBtn = document.createElement('button');
+  collapseBtn.type = 'button';
+  collapseBtn.className = 'nc-trade-collapse-btn';
+  collapseBtn.title = L('Küçült / Genişlet', 'Collapse / Expand');
+  collapseBtn.textContent = '−';
+
+  topStrip.append(dragHandle, modeTag, simDot, collapseBtn);
+
+  const actionRow = document.createElement('div');
+  actionRow.className = 'nc-trade-card-row';
 
   const sellBtn = document.createElement('button');
   sellBtn.type = 'button';
   sellBtn.className = 'nc-trade-btn is-sell';
   sellBtn.setAttribute('data-testid', 'instant-sell-btn');
-  sellBtn.innerHTML = `<span class="nc-trade-btn-lbl">SELL</span><span class="nc-trade-btn-px">--</span>`;
+  sellBtn.innerHTML = `<span class="nc-trade-btn-lbl">${L('Sat', 'Sell')}</span><span class="nc-trade-btn-px">--</span>`;
 
   const midBox = document.createElement('div');
   midBox.className = 'nc-trade-mid';
@@ -98,7 +125,7 @@ export function mountChartTradingBridge(
   buyBtn.type = 'button';
   buyBtn.className = 'nc-trade-btn is-buy';
   buyBtn.setAttribute('data-testid', 'instant-buy-btn');
-  buyBtn.innerHTML = `<span class="nc-trade-btn-lbl">BUY</span><span class="nc-trade-btn-px">--</span>`;
+  buyBtn.innerHTML = `<span class="nc-trade-btn-lbl">${L('Al', 'Buy')}</span><span class="nc-trade-btn-px">--</span>`;
 
   const limitPickBtn = document.createElement('button');
   limitPickBtn.type = 'button';
@@ -108,30 +135,16 @@ export function mountChartTradingBridge(
     'Grafiğe tıklayarak Limit Emir yerleştir',
     'Click on chart to place a Limit Order',
   );
-  limitPickBtn.textContent = L('+ Limit', '+ Limit');
-
-  const dragHandle = document.createElement('div');
-  dragHandle.className = 'nc-replay-drag';
-  dragHandle.title = L('Sürükle', 'Drag');
-  dragHandle.textContent = '⋮⋮';
-
-  const modeTag = document.createElement('span');
-  modeTag.className = 'nc-trade-mode-pill';
-  modeTag.textContent = 'PAPER';
+  limitPickBtn.textContent = '+L';
 
   const panelBtn = document.createElement('button');
   panelBtn.type = 'button';
   panelBtn.className = 'nc-trade-limit-btn';
   panelBtn.title = L('İşlem & Emir Panelini Aç', 'Open Trading & Orders Panel');
-  panelBtn.textContent = L('Panel', 'Panel');
+  panelBtn.textContent = '≡';
 
-  const collapseBtn = document.createElement('button');
-  collapseBtn.type = 'button';
-  collapseBtn.className = 'nc-trade-collapse-btn';
-  collapseBtn.title = L('Küçült / Genişlet', 'Collapse / Expand');
-  collapseBtn.textContent = '−';
-
-  widget.append(dragHandle, modeTag, sellBtn, midBox, buyBtn, limitPickBtn, panelBtn, collapseBtn);
+  actionRow.append(sellBtn, midBox, buyBtn, limitPickBtn, panelBtn);
+  widget.append(topStrip, actionRow);
 
   // Limit Pick Prompt Banner
   const pickHint = document.createElement('div');
@@ -694,13 +707,17 @@ export function mountChartTradingBridge(
   const updateModeBadge = () => {
     const mode = engine.getMode();
     modeTag.classList.remove('is-mt5-demo', 'is-mt5-real');
+    simDot.classList.remove('is-mt5-real');
     if (mode === 'mt5') {
       const acct = engine.getMt5Account();
       const tm = acct?.trade_mode ?? 'DEMO';
       modeTag.textContent = `MT5 ${tm}`;
       modeTag.classList.add(tm === 'REAL' ? 'is-mt5-real' : 'is-mt5-demo');
+      simDot.textContent = tm === 'REAL' ? L('● Canlı', '● Live') : L('● Demo', '● Demo');
+      if (tm === 'REAL') simDot.classList.add('is-mt5-real');
     } else {
-      modeTag.textContent = 'PAPER';
+      modeTag.textContent = L('Sanal İşlem', 'Paper Trade');
+      simDot.textContent = L('● Simülasyon', '● Simulation');
     }
   };
 
