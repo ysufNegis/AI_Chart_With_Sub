@@ -2,10 +2,17 @@ import {
   registerIcon,
   registerSidePanel,
   registerWidgetAction,
+  type StrategyState,
+  type StrategyTrade,
   type Vela,
   type WidgetContext,
 } from '@luxalgo/vela';
-import { STARTER_SCRIPTS, type PineExecutionReport, type PineManager } from '../engine/PineManager';
+import {
+  STARTER_SCRIPTS,
+  type PineExecutionReport,
+  type PineManager,
+  type StrategyReportDetail,
+} from '../engine/PineManager';
 
 export interface PineEditorPanelDeps {
   pineManager: PineManager;
@@ -25,6 +32,25 @@ let currentPineDeps: PineEditorPanelDeps | null = null;
 function extractPineTitle(code: string): string | undefined {
   const m = /(?:indicator|strategy)\s*\(\s*["']([^"']+)["']/.exec(code);
   return m?.[1]?.trim() || undefined;
+}
+
+function formatUtcShort(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '--';
+  return new Date(ms).toISOString().slice(2, 16).replace('T', ' ');
+}
+
+function computeStrategyMetrics(s: StrategyState) {
+  const closedCount = s.wins + s.losses + s.even;
+  const winRate = closedCount > 0 ? (s.wins / closedCount) * 100 : 0;
+  const netPct = s.initialCapital > 0 ? (s.netPnl / s.initialCapital) * 100 : 0;
+  const ddPct = s.initialCapital > 0 ? (s.maxDrawdown / s.initialCapital) * 100 : 0;
+  const pf =
+    s.grossLoss > 0
+      ? (s.grossProfit / s.grossLoss).toFixed(2)
+      : s.grossProfit > 0
+        ? '∞'
+        : '0.00';
+  return { closedCount, winRate, netPct, ddPct, pf };
 }
 
 export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
@@ -151,7 +177,69 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
 
       activeBox.append(activeHead, activeList);
 
-      body.append(editorWrap, statusBar, activeBox);
+      // Segmented tabs: Editör | Backtest Raporu
+      const tabBarWrap = document.createElement('div');
+      tabBarWrap.className = 'nc-ai-tabs-wrap';
+
+      const tabBar = document.createElement('div');
+      tabBar.className = 'nc-ai-tabs';
+      tabBar.setAttribute('role', 'tablist');
+
+      const editorTabBtn = document.createElement('button');
+      editorTabBtn.type = 'button';
+      editorTabBtn.className = 'nc-ai-tab is-active';
+      editorTabBtn.textContent = 'Editör';
+
+      const reportTabBtn = document.createElement('button');
+      reportTabBtn.type = 'button';
+      reportTabBtn.className = 'nc-ai-tab';
+      reportTabBtn.textContent = 'Backtest Raporu';
+
+      tabBar.append(editorTabBtn, reportTabBtn);
+      tabBarWrap.appendChild(tabBar);
+
+      // Backtest Report view
+      const reportView = document.createElement('div');
+      reportView.className = 'nc-bt-view';
+      reportView.hidden = true;
+
+      const reportHeader = document.createElement('div');
+      reportHeader.className = 'nc-bt-head';
+
+      const reportSelect = document.createElement('select');
+      reportSelect.className = 'nc-pine-select nc-bt-select';
+      reportSelect.setAttribute('aria-label', 'Strateji seç');
+
+      const reportRefreshBtn = document.createElement('button');
+      reportRefreshBtn.type = 'button';
+      reportRefreshBtn.className = 'nc-pine-remove-btn';
+      reportRefreshBtn.textContent = 'Yenile';
+
+      reportHeader.append(reportSelect, reportRefreshBtn);
+
+      const reportBody = document.createElement('div');
+      reportBody.className = 'nc-bt-body';
+      reportView.append(reportHeader, reportBody);
+
+      let activeTab: 'editor' | 'report' = 'editor';
+      const setActiveTab = (tab: 'editor' | 'report') => {
+        activeTab = tab;
+        const isEd = tab === 'editor';
+        editorTabBtn.classList.toggle('is-active', isEd);
+        reportTabBtn.classList.toggle('is-active', !isEd);
+        editorWrap.hidden = !isEd;
+        statusBar.hidden = !isEd;
+        activeBox.hidden = !isEd;
+        reportView.hidden = isEd;
+        if (!isEd) {
+          void renderBacktestReport();
+        }
+      };
+
+      editorTabBtn.addEventListener('click', () => setActiveTab('editor'));
+      reportTabBtn.addEventListener('click', () => setActiveTab('report'));
+
+      body.append(tabBarWrap, editorWrap, statusBar, activeBox, reportView);
 
       const syncGutter = () => {
         const lines = textarea.value.split('\n').length;
@@ -217,6 +305,208 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
         textarea.focus();
       });
 
+      const jumpToTradeTime = (timeMs: number) => {
+        const chart =
+          currentChart ??
+          (() => {
+            try {
+              return ctx.chart;
+            } catch {
+              return null;
+            }
+          })();
+        if (!chart || !Number.isFinite(timeMs) || timeMs <= 0) return;
+        const vr = chart.getVisibleRange();
+        const span =
+          vr && Number.isFinite(vr.from) && Number.isFinite(vr.to) && vr.to > vr.from
+            ? vr.to - vr.from
+            : 3_600_000 * 100;
+        chart.setVisibleRange({ from: timeMs - span * 0.5, to: timeMs + span * 0.5 });
+      };
+
+      const renderTradeRow = (idx: number, t: StrategyTrade): HTMLElement => {
+        const tr = document.createElement('tr');
+        tr.className = 'nc-bt-tr';
+        tr.title = 'Grafikte bu işleme gitmek için tıklayın';
+        tr.addEventListener('click', () => jumpToTradeTime(t.entry.time));
+
+        const tdIdx = document.createElement('td');
+        tdIdx.textContent = String(idx + 1);
+
+        const tdSide = document.createElement('td');
+        tdSide.className = t.side === 'long' ? 'is-pos' : 'is-neg';
+        tdSide.textContent = t.side === 'long' ? 'LONG' : 'SHORT';
+
+        const tdEntry = document.createElement('td');
+        tdEntry.innerHTML = `<div>${t.entry.price.toFixed(5).replace(/\.?0+$/, '')}</div><div class="nc-bt-sub">${formatUtcShort(t.entry.time)}</div>`;
+
+        const tdExit = document.createElement('td');
+        tdExit.innerHTML = t.exit
+          ? `<div>${t.exit.price.toFixed(5).replace(/\.?0+$/, '')}</div><div class="nc-bt-sub">${formatUtcShort(t.exit.time)}</div>`
+          : '<span class="nc-bt-sub">Açık</span>';
+
+        const tdPnl = document.createElement('td');
+        if (typeof t.pnl === 'number' && Number.isFinite(t.pnl)) {
+          tdPnl.className = t.pnl >= 0 ? 'is-pos' : 'is-neg';
+          tdPnl.textContent = `${t.pnl >= 0 ? '+' : ''}${t.pnl.toFixed(2)}`;
+        } else {
+          tdPnl.textContent = '--';
+        }
+
+        tr.append(tdIdx, tdSide, tdEntry, tdExit, tdPnl);
+        return tr;
+      };
+
+      const renderBacktestDetail = (detail: StrategyReportDetail) => {
+        reportBody.replaceChildren();
+        const s = detail.strategy;
+        if (!s) {
+          const empty = document.createElement('div');
+          empty.className = 'nc-pine-active-empty';
+          empty.textContent = 'Bu script bir indikatördür; strateji metrikleri üretmez.';
+          reportBody.appendChild(empty);
+          return;
+        }
+
+        const m = computeStrategyMetrics(s);
+        const kpiGrid = document.createElement('div');
+        kpiGrid.className = 'nc-bt-kpi-grid';
+
+        const kpis: Array<{ label: string; value: string; sub?: string; tone?: 'pos' | 'neg' }> = [
+          {
+            label: 'Net Kar',
+            value: `${s.netPnl >= 0 ? '+' : ''}${s.netPnl.toFixed(2)}`,
+            sub: `${m.netPct >= 0 ? '+' : ''}${m.netPct.toFixed(2)}%`,
+            tone: s.netPnl >= 0 ? 'pos' : 'neg',
+          },
+          {
+            label: 'Kazanç Oranı',
+            value: `${m.winRate.toFixed(1)}%`,
+            sub: `${s.wins}K / ${s.losses}Z`,
+          },
+          {
+            label: 'Profit Factor',
+            value: m.pf,
+            sub: `Brüt: +${s.grossProfit.toFixed(0)} / -${s.grossLoss.toFixed(0)}`,
+          },
+          {
+            label: 'Max Drawdown',
+            value: `-${s.maxDrawdown.toFixed(2)}`,
+            sub: `${m.ddPct.toFixed(2)}%`,
+            tone: 'neg',
+          },
+          {
+            label: 'Toplam İşlem',
+            value: String(detail.tradeCount),
+            sub: `${detail.barCount} bar`,
+          },
+          {
+            label: typeof s.sharpe === 'number' ? 'Sharpe / Equity' : 'Bakiye (Equity)',
+            value: typeof s.sharpe === 'number' ? s.sharpe.toFixed(2) : s.equity.toFixed(2),
+            sub: `Başlangıç: ${s.initialCapital.toFixed(0)}`,
+          },
+        ];
+
+        for (const k of kpis) {
+          const card = document.createElement('div');
+          card.className = 'nc-bt-kpi';
+          const lbl = document.createElement('div');
+          lbl.className = 'nc-bt-kpi-lbl';
+          lbl.textContent = k.label;
+          const val = document.createElement('div');
+          val.className = `nc-bt-kpi-val${k.tone ? ` is-${k.tone}` : ''}`;
+          val.textContent = k.value;
+          card.append(lbl, val);
+          if (k.sub) {
+            const sub = document.createElement('div');
+            sub.className = 'nc-bt-kpi-sub';
+            sub.textContent = k.sub;
+            card.appendChild(sub);
+          }
+          kpiGrid.appendChild(card);
+        }
+
+        reportBody.appendChild(kpiGrid);
+
+        const tradesHead = document.createElement('div');
+        tradesHead.className = 'nc-bt-trades-head';
+        tradesHead.textContent = `Son İşlemler (${detail.recentTrades.length})`;
+        reportBody.appendChild(tradesHead);
+
+        if (detail.recentTrades.length === 0) {
+          const noTrades = document.createElement('div');
+          noTrades.className = 'nc-pine-active-empty';
+          noTrades.textContent = 'Henüz kapanmış veya açılmış işlem yok.';
+          reportBody.appendChild(noTrades);
+          return;
+        }
+
+        const tableWrap = document.createElement('div');
+        tableWrap.className = 'nc-bt-table-wrap';
+        const table = document.createElement('table');
+        table.className = 'nc-bt-table';
+        table.innerHTML =
+          '<thead><tr><th>#</th><th>Yön</th><th>Giriş</th><th>Çıkış</th><th>K/Z</th></tr></thead>';
+        const tbody = document.createElement('tbody');
+        detail.recentTrades.forEach((t, idx) => {
+          tbody.appendChild(renderTradeRow(idx, t));
+        });
+        table.appendChild(tbody);
+        tableWrap.appendChild(table);
+        reportBody.appendChild(tableWrap);
+      };
+
+      const renderBacktestReport = async () => {
+        const pm = currentPineDeps?.pineManager;
+        if (!pm) return;
+        const strategies = pm.listActive().filter((r) => r.kind === 'strategy' && r.id);
+        const prevChoice = reportSelect.value;
+        reportSelect.replaceChildren();
+        if (strategies.length === 0) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = 'Aktif strateji yok';
+          reportSelect.appendChild(opt);
+          reportBody.replaceChildren();
+          const empty = document.createElement('div');
+          empty.className = 'nc-pine-active-empty';
+          empty.textContent =
+            'Backtest raporu görmek için Editör sekmesinden bir strategy(...) çalıştırın (ör. EMA 20/50 Crossover).';
+          reportBody.appendChild(empty);
+          return;
+        }
+
+        for (const st of strategies) {
+          const opt = document.createElement('option');
+          opt.value = st.id ?? '';
+          opt.textContent = st.title;
+          reportSelect.appendChild(opt);
+        }
+        const targetId = strategies.some((s) => s.id === prevChoice)
+          ? prevChoice
+          : (strategies[strategies.length - 1].id ?? '');
+        reportSelect.value = targetId;
+
+        const detail = await pm.getStrategyReport(targetId);
+        if (detail) {
+          renderBacktestDetail(detail);
+        }
+      };
+
+      reportSelect.addEventListener('change', () => {
+        const id = reportSelect.value;
+        const pm = currentPineDeps?.pineManager;
+        if (id && pm) {
+          void pm.getStrategyReport(id).then((d) => {
+            if (d) renderBacktestDetail(d);
+          });
+        }
+      });
+
+      reportRefreshBtn.addEventListener('click', () => {
+        void renderBacktestReport();
+      });
+
       const renderActiveScripts = () => {
         const pm = currentPineDeps?.pineManager;
         if (!pm) return;
@@ -240,12 +530,28 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
           titleEl.textContent = item.title;
           const metaEl = document.createElement('span');
           metaEl.className = 'nc-pine-active-meta';
-          if (item.kind === 'strategy') {
-            metaEl.textContent = `Strateji · ${item.tradeCount ?? 0} işlem · ${item.barCount ?? 0} bar`;
+          if (item.kind === 'strategy' && item.strategy) {
+            const net = item.strategy.netPnl;
+            metaEl.textContent = `Strateji · ${item.tradeCount ?? 0} işlem · Net: ${net >= 0 ? '+' : ''}${net.toFixed(2)}`;
           } else {
             metaEl.textContent = `İndikatör · ${item.barCount ?? 0} bar`;
           }
           info.append(titleEl, metaEl);
+
+          const actions = document.createElement('div');
+          actions.className = 'nc-pine-row-actions';
+
+          if (item.kind === 'strategy' && item.id) {
+            const repBtn = document.createElement('button');
+            repBtn.type = 'button';
+            repBtn.className = 'nc-pine-remove-btn';
+            repBtn.textContent = 'Rapor';
+            repBtn.addEventListener('click', () => {
+              reportSelect.value = item.id ?? '';
+              setActiveTab('report');
+            });
+            actions.appendChild(repBtn);
+          }
 
           const remBtn = document.createElement('button');
           remBtn.type = 'button';
@@ -259,9 +565,13 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
               }
             }
           });
+          actions.appendChild(remBtn);
 
-          row.append(info, remBtn);
+          row.append(info, actions);
           activeList.appendChild(row);
+        }
+        if (activeTab === 'report') {
+          void renderBacktestReport();
         }
       };
 
