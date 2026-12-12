@@ -13,19 +13,33 @@ import {
   type PineManager,
   type StrategyReportDetail,
 } from '../engine/PineManager';
+import {
+  runTickBacktest,
+  type TickBacktestSummary,
+  type TickSimulatedTrade,
+} from '../engine/TickBacktestEngine';
 import { L } from '../i18n';
+import { stripPrefix, type Mt5Provider } from '../providers/Mt5Provider';
 
 export interface PineEditorPanelDeps {
   pineManager: PineManager;
+  provider?: Mt5Provider;
 }
 
 const EDITOR_STORAGE_KEY = 'negischart_pine_editor_code';
 
-const BLANK_INDICATOR = `//@version=5
+const getBlankIndicator = () => L(
+  `//@version=5
 indicator("Özel İndikatörüm", overlay=true)
 len = input.int(20, "Periyot", minval=1)
 ma = ta.ema(close, len)
-plot(ma, "EMA", color=color.aqua, linewidth=2)`;
+plot(ma, "EMA", color=color.aqua, linewidth=2)`,
+  `//@version=5
+indicator("My Custom Indicator", overlay=true)
+len = input.int(20, "Period", minval=1)
+ma = ta.ema(close, len)
+plot(ma, "EMA", color=color.aqua, linewidth=2)`,
+);
 
 let pinePanelRegistered = false;
 let currentPineDeps: PineEditorPanelDeps | null = null;
@@ -102,7 +116,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
 
       const templateSelect = document.createElement('select');
       templateSelect.className = 'nc-pine-select';
-      templateSelect.setAttribute('aria-label', 'Pine şablonu seç');
+      templateSelect.setAttribute('aria-label', L('Pine şablonu seç', 'Select Pine template'));
 
       const customOpt = document.createElement('option');
       customOpt.value = '';
@@ -147,7 +161,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
       textarea.autocomplete = 'off';
       textarea.placeholder = '//@version=5\nindicator("...", overlay=true)\n...';
 
-      let initialCode = BLANK_INDICATOR;
+      let initialCode = getBlankIndicator();
       try {
         const saved = window.localStorage.getItem(EDITOR_STORAGE_KEY);
         if (saved && saved.trim()) {
@@ -209,7 +223,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
 
       const reportSelect = document.createElement('select');
       reportSelect.className = 'nc-pine-select nc-bt-select';
-      reportSelect.setAttribute('aria-label', 'Strateji seç');
+      reportSelect.setAttribute('aria-label', L('Strateji seç', 'Select strategy'));
 
       const reportRefreshBtn = document.createElement('button');
       reportRefreshBtn.type = 'button';
@@ -218,9 +232,61 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
 
       reportHeader.append(reportSelect, reportRefreshBtn);
 
+      // Tick-Driven Backtest Engine Controls
+      const tickControls = document.createElement('div');
+      tickControls.className = 'nc-bt-tick-bar';
+
+      const tickToggleLabel = document.createElement('label');
+      tickToggleLabel.className = 'nc-bt-tick-toggle';
+      const tickToggleInput = document.createElement('input');
+      tickToggleInput.type = 'checkbox';
+      tickToggleInput.checked = true;
+      tickToggleInput.setAttribute('data-testid', 'bt-tick-mode-toggle');
+      const tickToggleText = document.createElement('span');
+      tickToggleText.textContent = L('Tick Simülasyonu (MT5)', 'Tick Simulation (MT5)');
+      tickToggleLabel.append(tickToggleInput, tickToggleText);
+
+      const slipWrap = document.createElement('label');
+      slipWrap.className = 'nc-bt-tick-field';
+      slipWrap.textContent = L('Slip(pt):', 'Slip(pt):');
+      const slipInput = document.createElement('input');
+      slipInput.type = 'number';
+      slipInput.className = 'nc-bt-tick-num';
+      slipInput.min = '0';
+      slipInput.max = '500';
+      slipInput.step = '1';
+      slipInput.value = '2';
+      slipWrap.appendChild(slipInput);
+
+      const slWrap = document.createElement('label');
+      slWrap.className = 'nc-bt-tick-field';
+      slWrap.textContent = 'SL%:';
+      const slInput = document.createElement('input');
+      slInput.type = 'number';
+      slInput.className = 'nc-bt-tick-num';
+      slInput.min = '0';
+      slInput.max = '50';
+      slInput.step = '0.1';
+      slInput.placeholder = '-';
+      slWrap.appendChild(slInput);
+
+      const tpWrap = document.createElement('label');
+      tpWrap.className = 'nc-bt-tick-field';
+      tpWrap.textContent = 'TP%:';
+      const tpInput = document.createElement('input');
+      tpInput.type = 'number';
+      tpInput.className = 'nc-bt-tick-num';
+      tpInput.min = '0';
+      tpInput.max = '100';
+      tpInput.step = '0.1';
+      tpInput.placeholder = '-';
+      tpWrap.appendChild(tpInput);
+
+      tickControls.append(tickToggleLabel, slipWrap, slWrap, tpWrap);
+
       const reportBody = document.createElement('div');
       reportBody.className = 'nc-bt-body';
-      reportView.append(reportHeader, reportBody);
+      reportView.append(reportHeader, tickControls, reportBody);
 
       let activeTab: 'editor' | 'report' = 'editor';
       const setActiveTab = (tab: 'editor' | 'report') => {
@@ -292,7 +358,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
         const val = templateSelect.value;
         if (!val) return;
         if (val === '__blank__') {
-          textarea.value = BLANK_INDICATOR;
+          textarea.value = getBlankIndicator();
         } else {
           const found = STARTER_SCRIPTS.find((s) => s.id === val);
           if (found) {
@@ -328,7 +394,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
       const renderTradeRow = (idx: number, t: StrategyTrade): HTMLElement => {
         const tr = document.createElement('tr');
         tr.className = 'nc-bt-tr';
-        tr.title = 'Grafikte bu işleme gitmek için tıklayın';
+        tr.title = L('Grafikte bu işleme gitmek için tıklayın', 'Click to jump to this trade on the chart');
         tr.addEventListener('click', () => jumpToTradeTime(t.entry.time));
 
         const tdIdx = document.createElement('td');
@@ -344,7 +410,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
         const tdExit = document.createElement('td');
         tdExit.innerHTML = t.exit
           ? `<div>${t.exit.price.toFixed(5).replace(/\.?0+$/, '')}</div><div class="nc-bt-sub">${formatUtcShort(t.exit.time)}</div>`
-          : '<span class="nc-bt-sub">Açık</span>';
+          : `<span class="nc-bt-sub">${L('Açık', 'Open')}</span>`;
 
         const tdPnl = document.createElement('td');
         if (typeof t.pnl === 'number' && Number.isFinite(t.pnl)) {
@@ -364,7 +430,10 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
         if (!s) {
           const empty = document.createElement('div');
           empty.className = 'nc-pine-active-empty';
-          empty.textContent = 'Bu script bir indikatördür; strateji metrikleri üretmez.';
+          empty.textContent = L(
+            'Bu script bir indikatördür; strateji metrikleri üretmez.',
+            'This script is an indicator; it does not produce strategy metrics.',
+          );
           reportBody.appendChild(empty);
           return;
         }
@@ -457,6 +526,233 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
         reportBody.appendChild(tableWrap);
       };
 
+      let tickAbortController: AbortController | null = null;
+
+      const renderTickTradeRow = (t: TickSimulatedTrade): HTMLElement => {
+        const tr = document.createElement('tr');
+        tr.className = 'nc-bt-tr';
+        tr.title = L(
+          `Grafiğe git · MAE: ${t.mae.toFixed(2)} · MFE: +${t.mfe.toFixed(2)} · ${t.ticksEvaluated} tick`,
+          `Jump to chart · MAE: ${t.mae.toFixed(2)} · MFE: +${t.mfe.toFixed(2)} · ${t.ticksEvaluated} ticks`,
+        );
+        tr.addEventListener('click', () => jumpToTradeTime(t.entryTime));
+
+        const tdIdx = document.createElement('td');
+        tdIdx.textContent = String(t.index + 1);
+
+        const tdSide = document.createElement('td');
+        tdSide.className = t.side === 'long' ? 'is-pos' : 'is-neg';
+        const reasonTag =
+          t.exitReason === 'sl'
+            ? ' SL'
+            : t.exitReason === 'tp'
+              ? ' TP'
+              : '';
+        tdSide.textContent = `${t.side === 'long' ? 'LONG' : 'SHORT'}${reasonTag}`;
+
+        const tdEntry = document.createElement('td');
+        tdEntry.innerHTML = `<div>${t.entryPrice.toFixed(5).replace(/\.?0+$/, '')}</div><div class="nc-bt-sub">${formatUtcShort(t.entryTime)}</div>`;
+
+        const tdExit = document.createElement('td');
+        tdExit.innerHTML =
+          t.exitPrice !== null && t.exitTime !== null
+            ? `<div>${t.exitPrice.toFixed(5).replace(/\.?0+$/, '')}</div><div class="nc-bt-sub">${formatUtcShort(t.exitTime)}</div>`
+            : `<span class="nc-bt-sub">${L('Açık', 'Open')}</span>`;
+
+        const tdPnl = document.createElement('td');
+        tdPnl.className = t.pnl >= 0 ? 'is-pos' : 'is-neg';
+        tdPnl.textContent = `${t.pnl >= 0 ? '+' : ''}${t.pnl.toFixed(2)}`;
+
+        tr.append(tdIdx, tdSide, tdEntry, tdExit, tdPnl);
+        return tr;
+      };
+
+      const renderTickBacktestView = (
+        detail: StrategyReportDetail,
+        tickSummary: TickBacktestSummary,
+      ) => {
+        reportBody.replaceChildren();
+
+        const banner = document.createElement('div');
+        banner.className = 'nc-bt-tick-banner';
+        const pfText = Number.isFinite(tickSummary.profitFactor)
+          ? tickSummary.profitFactor.toFixed(2)
+          : tickSummary.grossProfit > 0
+            ? '∞'
+            : '0.00';
+        const coverageLabel =
+          tickSummary.realTickBars > 0
+            ? L(
+                `Gerçek MT5 Tick: %${tickSummary.realTickCoveragePct.toFixed(0)} (${tickSummary.totalTicksProcessed.toLocaleString()} tick)`,
+                `Real MT5 Ticks: ${tickSummary.realTickCoveragePct.toFixed(0)}% (${tickSummary.totalTicksProcessed.toLocaleString()} ticks)`,
+              )
+            : L(
+                `Sentetik Tick Yolu (${tickSummary.totalTicksProcessed.toLocaleString()} tick)`,
+                `Synthetic Tick Path (${tickSummary.totalTicksProcessed.toLocaleString()} ticks)`,
+              );
+        banner.innerHTML = `<span class="nc-bt-tick-dot ${tickSummary.realTickBars > 0 ? 'is-real' : 'is-synth'}"></span><span>${coverageLabel}</span>`;
+        reportBody.appendChild(banner);
+
+        const kpiGrid = document.createElement('div');
+        kpiGrid.className = 'nc-bt-kpi-grid';
+
+        const totalFriction =
+          tickSummary.totalSpreadCost +
+          tickSummary.totalSlippageCost +
+          tickSummary.totalCommission;
+        const barNet = detail.strategy?.netPnl ?? 0;
+
+        const kpis: Array<{ label: string; value: string; sub?: string; tone?: 'pos' | 'neg' }> = [
+          {
+            label: L('Tick Net Kar', 'Tick Net Profit'),
+            value: `${tickSummary.netPnl >= 0 ? '+' : ''}${tickSummary.netPnl.toFixed(2)}`,
+            sub: `${tickSummary.netPct >= 0 ? '+' : ''}${tickSummary.netPct.toFixed(2)}% (Bar: ${barNet >= 0 ? '+' : ''}${barNet.toFixed(0)})`,
+            tone: tickSummary.netPnl >= 0 ? 'pos' : 'neg',
+          },
+          {
+            label: L('Kazanç Oranı', 'Win Rate'),
+            value: `${tickSummary.winRate.toFixed(1)}%`,
+            sub: `${tickSummary.wins}W / ${tickSummary.losses}L`,
+          },
+          {
+            label: 'Profit Factor',
+            value: pfText,
+            sub: `${L('Brüt', 'Gross')}: +${tickSummary.grossProfit.toFixed(0)} / -${tickSummary.grossLoss.toFixed(0)}`,
+          },
+          {
+            label: L('Tick Max DD', 'Tick Max DD'),
+            value: `-${tickSummary.maxDrawdown.toFixed(2)}`,
+            sub: `${tickSummary.maxDrawdownPct.toFixed(2)}% (${L('mum içi', 'intrabar')})`,
+            tone: 'neg',
+          },
+          {
+            label: L('Spread + Slip', 'Spread + Slip'),
+            value: `-${totalFriction.toFixed(2)}`,
+            sub: `${tickSummary.trades.length} ${L('işlem', 'trades')}`,
+          },
+          {
+            label: L('Bakiye (Equity)', 'Equity'),
+            value: tickSummary.equity.toFixed(2),
+            sub: `${L('Başlangıç', 'Initial')}: ${tickSummary.initialCapital.toFixed(0)}`,
+          },
+        ];
+
+        for (const k of kpis) {
+          const card = document.createElement('div');
+          card.className = 'nc-bt-kpi';
+          const lbl = document.createElement('div');
+          lbl.className = 'nc-bt-kpi-lbl';
+          lbl.textContent = k.label;
+          const val = document.createElement('div');
+          val.className = `nc-bt-kpi-val${k.tone ? ` is-${k.tone}` : ''}`;
+          val.textContent = k.value;
+          card.append(lbl, val);
+          if (k.sub) {
+            const sub = document.createElement('div');
+            sub.className = 'nc-bt-kpi-sub';
+            sub.textContent = k.sub;
+            card.appendChild(sub);
+          }
+          kpiGrid.appendChild(card);
+        }
+
+        reportBody.appendChild(kpiGrid);
+
+        const recentTickTrades = tickSummary.trades.slice(-30);
+        const tradesHead = document.createElement('div');
+        tradesHead.className = 'nc-bt-trades-head';
+        tradesHead.textContent = `${L('Tick İşlemleri', 'Tick-Simulated Trades')} (${recentTickTrades.length}/${tickSummary.trades.length})`;
+        reportBody.appendChild(tradesHead);
+
+        if (recentTickTrades.length === 0) {
+          const noTrades = document.createElement('div');
+          noTrades.className = 'nc-pine-active-empty';
+          noTrades.textContent = L('Henüz kapanmış veya açılmış işlem yok.', 'No trades executed yet.');
+          reportBody.appendChild(noTrades);
+          return;
+        }
+
+        const tableWrap = document.createElement('div');
+        tableWrap.className = 'nc-bt-table-wrap';
+        const table = document.createElement('table');
+        table.className = 'nc-bt-table';
+        table.innerHTML =
+          `<thead><tr><th>#</th><th>${L('Yön', 'Side')}</th><th>${L('Giriş', 'Entry')}</th><th>${L('Çıkış', 'Exit')}</th><th>${L('K/Z', 'P&L')}</th></tr></thead>`;
+        const tbody = document.createElement('tbody');
+        recentTickTrades.forEach((t) => {
+          tbody.appendChild(renderTickTradeRow(t));
+        });
+        table.appendChild(tbody);
+        tableWrap.appendChild(table);
+        reportBody.appendChild(tableWrap);
+      };
+
+      const renderDetailWithMode = async (detail: StrategyReportDetail) => {
+        if (tickAbortController) {
+          tickAbortController.abort();
+          tickAbortController = null;
+        }
+        const provider = currentPineDeps?.provider;
+        const chart =
+          currentChart ??
+          (() => {
+            try {
+              return ctx.chart;
+            } catch {
+              return null;
+            }
+          })();
+
+        if (!tickToggleInput.checked || !provider || !chart || !detail.strategy) {
+          renderBacktestDetail(detail);
+          return;
+        }
+
+        const sym = stripPrefix(chart.market.symbol ?? '');
+        const tf = chart.market.timeframe ?? '';
+        if (!sym || !tf) {
+          renderBacktestDetail(detail);
+          return;
+        }
+
+        const ctrl = new AbortController();
+        tickAbortController = ctrl;
+        reportBody.replaceChildren();
+        const loading = document.createElement('div');
+        loading.className = 'nc-pine-active-empty';
+        loading.textContent = L(
+          'Tick verisi ile gerçekçi backtest hesaplanıyor...',
+          'Running tick-level intrabar backtest...',
+        );
+        reportBody.appendChild(loading);
+
+        try {
+          const slipPts = Math.max(0, Number(slipInput.value) || 0);
+          const slPct = Number(slInput.value) > 0 ? Number(slInput.value) : undefined;
+          const tpPct = Number(tpInput.value) > 0 ? Number(tpInput.value) : undefined;
+          const tickSummary = await runTickBacktest({
+            provider,
+            symbol: sym,
+            timeframe: tf,
+            trades: detail.allTrades,
+            initialCapital: detail.strategy.initialCapital,
+            config: {
+              useRealTicks: true,
+              slippagePoints: slipPts,
+              commissionPerTrade: 0,
+              stopLossPct: slPct,
+              takeProfitPct: tpPct,
+            },
+            signal: ctrl.signal,
+          });
+          if (ctrl.signal.aborted) return;
+          renderTickBacktestView(detail, tickSummary);
+        } catch {
+          if (ctrl.signal.aborted) return;
+          renderBacktestDetail(detail);
+        }
+      };
+
       const renderBacktestReport = async () => {
         const pm = currentPineDeps?.pineManager;
         if (!pm) return;
@@ -466,13 +762,15 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
         if (strategies.length === 0) {
           const opt = document.createElement('option');
           opt.value = '';
-          opt.textContent = 'Aktif strateji yok';
+          opt.textContent = L('Aktif strateji yok', 'No active strategy');
           reportSelect.appendChild(opt);
           reportBody.replaceChildren();
           const empty = document.createElement('div');
           empty.className = 'nc-pine-active-empty';
-          empty.textContent =
-            'Backtest raporu görmek için Editör sekmesinden bir strategy(...) çalıştırın (ör. EMA 20/50 Crossover).';
+          empty.textContent = L(
+            'Backtest raporu görmek için Editör sekmesinden bir strategy(...) çalıştırın (ör. EMA 20/50 Crossover).',
+            'Run a strategy(...) from the Editor tab (e.g. EMA 20/50 Crossover) to view its backtest report.',
+          );
           reportBody.appendChild(empty);
           return;
         }
@@ -490,7 +788,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
 
         const detail = await pm.getStrategyReport(targetId);
         if (detail) {
-          renderBacktestDetail(detail);
+          await renderDetailWithMode(detail);
         }
       };
 
@@ -499,10 +797,18 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
         const pm = currentPineDeps?.pineManager;
         if (id && pm) {
           void pm.getStrategyReport(id).then((d) => {
-            if (d) renderBacktestDetail(d);
+            if (d) void renderDetailWithMode(d);
           });
         }
       });
+
+      const reRunCurrentReport = () => {
+        void renderBacktestReport();
+      };
+      tickToggleInput.addEventListener('change', reRunCurrentReport);
+      slipInput.addEventListener('change', reRunCurrentReport);
+      slInput.addEventListener('change', reRunCurrentReport);
+      tpInput.addEventListener('change', reRunCurrentReport);
 
       reportRefreshBtn.addEventListener('click', () => {
         void renderBacktestReport();
@@ -516,7 +822,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
         if (list.length === 0) {
           const empty = document.createElement('div');
           empty.className = 'nc-pine-active-empty';
-          empty.textContent = 'Henüz eklenmiş Pine script yok.';
+          empty.textContent = L('Henüz eklenmiş Pine script yok.', 'No Pine scripts added yet.');
           activeList.appendChild(empty);
           return;
         }
@@ -533,9 +839,15 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
           metaEl.className = 'nc-pine-active-meta';
           if (item.kind === 'strategy' && item.strategy) {
             const net = item.strategy.netPnl;
-            metaEl.textContent = `Strateji · ${item.tradeCount ?? 0} işlem · Net: ${net >= 0 ? '+' : ''}${net.toFixed(2)}`;
+            metaEl.textContent = L(
+              `Strateji · ${item.tradeCount ?? 0} işlem · Net: ${net >= 0 ? '+' : ''}${net.toFixed(2)}`,
+              `Strategy · ${item.tradeCount ?? 0} trades · Net: ${net >= 0 ? '+' : ''}${net.toFixed(2)}`,
+            );
           } else {
-            metaEl.textContent = `İndikatör · ${item.barCount ?? 0} bar`;
+            metaEl.textContent = L(
+              `İndikatör · ${item.barCount ?? 0} bar`,
+              `Indicator · ${item.barCount ?? 0} bars`,
+            );
           }
           info.append(titleEl, metaEl);
 
@@ -546,7 +858,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
             const repBtn = document.createElement('button');
             repBtn.type = 'button';
             repBtn.className = 'nc-pine-remove-btn';
-            repBtn.textContent = 'Rapor';
+            repBtn.textContent = L('Rapor', 'Report');
             repBtn.addEventListener('click', () => {
               reportSelect.value = item.id ?? '';
               setActiveTab('report');
@@ -557,7 +869,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
           const remBtn = document.createElement('button');
           remBtn.type = 'button';
           remBtn.className = 'nc-pine-remove-btn';
-          remBtn.textContent = 'Kaldır';
+          remBtn.textContent = L('Kaldır', 'Remove');
           remBtn.addEventListener('click', () => {
             if (item.id) {
               pm.removeScript(item.id);
@@ -582,12 +894,12 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
           statusBar.classList.add('is-ok');
           const extra =
             report.kind === 'strategy'
-              ? ` · ${report.tradeCount ?? 0} işlem`
-              : ` · ${report.barCount ?? 0} bar`;
-          statusBar.textContent = `✓ "${report.title}" grafiğe eklendi${extra}`;
+              ? ` · ${report.tradeCount ?? 0} ${L('işlem', 'trades')}`
+              : ` · ${report.barCount ?? 0} ${L('bar', 'bars')}`;
+          statusBar.textContent = `✓ "${report.title}" ${L('grafiğe eklendi', 'added to chart')}${extra}`;
         } else {
           statusBar.classList.add('is-err');
-          statusBar.textContent = `✕ Hata: ${report.error ?? 'Derleme başarısız'}`;
+          statusBar.textContent = `✕ ${L('Hata', 'Error')}: ${report.error ?? L('Derleme başarısız', 'Compilation failed')}`;
         }
       };
 
@@ -603,12 +915,12 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
             }
           })();
         if (!pm || !chart) {
-          ctx.toast('Aktif grafik henüz hazır değil.', 'error');
+          ctx.toast(L('Aktif grafik henüz hazır değil.', 'Active chart is not ready yet.'), 'error');
           return;
         }
         const code = textarea.value.trim();
         if (!code) {
-          ctx.toast('Lütfen Pine Script kodu girin.', 'error');
+          ctx.toast(L('Lütfen Pine Script kodu girin.', 'Please enter Pine Script code.'), 'error');
           return;
         }
 

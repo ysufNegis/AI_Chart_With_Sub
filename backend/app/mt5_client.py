@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -10,6 +11,11 @@ from typing import Any
 import MetaTrader5 as mt5
 
 from .config import settings
+from .tick_accel import (
+    ACTIVE_TICK_ENGINE,
+    aggregate_mt5_ticks_to_bars,
+    filter_and_downsample_mt5_ticks,
+)
 
 
 class MT5Error(Exception):
@@ -107,6 +113,29 @@ TIMEFRAME_MAP: dict[str, int] = {
 }
 
 
+_TICK_TF_RE = re.compile(r"^(\d*)\s*[tT]$")
+
+
+def parse_tick_timeframe(timeframe: str) -> int | None:
+    """Parse a Vela tick timeframe like '1T', '10T', '100T' into ticks-per-bar count."""
+    key = timeframe.strip()
+    m = _TICK_TF_RE.match(key)
+    if not m:
+        return None
+    count = 1 if not m.group(1) else int(m.group(1))
+    if count < 1 or count > 100_000:
+        raise MT5InvalidTimeframeError(f"Unsupported tick timeframe: {timeframe!r}")
+    return count
+
+
+def is_tick_timeframe(timeframe: str) -> bool:
+    """Return True if timeframe is a tick-based timeframe (e.g. '1T', '10T', '100T')."""
+    try:
+        return parse_tick_timeframe(timeframe) is not None
+    except MT5InvalidTimeframeError:
+        return False
+
+
 def resolve_mt5_timeframe(timeframe: str) -> int:
     """Resolve a Vela or MT5 timeframe string to a MetaTrader5 TIMEFRAME constant."""
     key = timeframe.strip()
@@ -116,6 +145,96 @@ def resolve_mt5_timeframe(timeframe: str) -> int:
     if upper in TIMEFRAME_MAP and upper != "M" and key != "1m":
         return TIMEFRAME_MAP[upper]
     raise MT5InvalidTimeframeError(f"Unsupported timeframe: {timeframe!r}")
+
+
+def _tick_price(row: Any) -> float:
+    """Extract canonical trade/quote price from an MT5 tick row (last > 0 else bid else ask)."""
+    last = float(row["last"])
+    if last > 0.0:
+        return last
+    bid = float(row["bid"])
+    if bid > 0.0:
+        return bid
+    return float(row["ask"])
+
+
+def _tick_volume(row: Any) -> float:
+    """Extract tick volume (volume_real > 0 else volume > 0 else 1.0)."""
+    vol_real = float(row["volume_real"])
+    if vol_real > 0.0:
+        return vol_real
+    vol = float(row["volume"])
+    return vol if vol > 0.0 else 1.0
+
+
+def _tick_to_dict(row: Any, tz_offset_seconds: int) -> dict[str, Any]:
+    """Convert an MT5 structured numpy tick row to a UTC-ms tick dict."""
+    time_msc = int(row["time_msc"])
+    utc_ms = time_msc - tz_offset_seconds * 1000
+    bid = float(row["bid"])
+    ask = float(row["ask"])
+    last = float(row["last"])
+    price = last if last > 0.0 else (bid if bid > 0.0 else ask)
+    return {
+        "time_ms": utc_ms,
+        "bid": bid,
+        "ask": ask,
+        "last": last,
+        "price": price,
+        "volume": _tick_volume(row),
+        "flags": int(row["flags"]),
+    }
+
+
+def _aggregate_ticks_to_bars(
+    ticks: list[dict[str, Any]],
+    ticks_per_bar: int,
+    point: float,
+    seq_start: int = 0,
+) -> list[dict[str, Any]]:
+    """Aggregate chronological UTC-ms tick dicts into N-tick OHLCV bars with monotonic seq."""
+    if not ticks or ticks_per_bar < 1:
+        return []
+    bars: list[dict[str, Any]] = []
+    n = len(ticks)
+    seq = seq_start
+    for start in range(0, n, ticks_per_bar):
+        chunk = ticks[start : start + ticks_per_bar]
+        if not chunk:
+            continue
+        first = chunk[0]
+        last = chunk[-1]
+        o = first["price"]
+        h = o
+        l = o
+        vol = 0.0
+        for tk in chunk:
+            p = tk["price"]
+            if p > h:
+                h = p
+            if p < l:
+                l = p
+            vol += tk["volume"]
+        c = last["price"]
+        spread_pts = (
+            int(round((last["ask"] - last["bid"]) / point))
+            if point > 0 and last["ask"] >= last["bid"] and (last["ask"] > 0 or last["bid"] > 0)
+            else 0
+        )
+        bars.append(
+            {
+                "time": first["time_ms"],
+                "open": o,
+                "high": h,
+                "low": l,
+                "close": c,
+                "volume": vol,
+                "spread": spread_pts,
+                "seq": seq,
+            }
+        )
+        seq += 1
+    return bars
 
 
 def _rate_to_ohlcv(row: Any, tz_offset_seconds: int) -> dict[str, Any]:
@@ -352,6 +471,143 @@ class MT5Client:
             tz_offset = self._get_tz_offset_seconds_unlocked(info.name)
             return self._build_tick_unlocked(info, tz_offset)
 
+    def get_ticks_range(
+        self,
+        symbol: str,
+        from_ms: int,
+        to_ms: int,
+        max_ticks: int = 20_000,
+    ) -> dict[str, Any]:
+        """Fetch historical MT5 ticks in [from_ms, to_ms) UTC ms, preserving OHLC extrema if capped."""
+        if to_ms <= from_ms:
+            return {"ticks": [], "count": 0, "total_raw": 0}
+        capped_max = max(1, min(int(max_ticks), 100_000))
+
+        with self._lock:
+            self._ensure_connected_unlocked()
+            info = self._select_symbol_unlocked(symbol)
+            tz_offset = self._get_tz_offset_seconds_unlocked(info.name)
+
+            # Pad query by 1 second on both ends to avoid boundary truncation, then filter in UTC ms.
+            dt_from = datetime.fromtimestamp(int(from_ms // 1000) - 1 + tz_offset, tz=timezone.utc)
+            dt_to = datetime.fromtimestamp(int(to_ms // 1000) + 2 + tz_offset, tz=timezone.utc)
+            raw = mt5.copy_ticks_range(info.name, dt_from, dt_to, mt5.COPY_TICKS_ALL)
+
+        if raw is None or len(raw) == 0:
+            return {"ticks": [], "count": 0, "total_raw": 0, "engine": ACTIVE_TICK_ENGINE}
+
+        ticks_out, total_raw = filter_and_downsample_mt5_ticks(
+            raw=raw,
+            tz_offset_seconds=tz_offset,
+            from_ms=from_ms,
+            to_ms=to_ms,
+            max_ticks=capped_max,
+        )
+        return {
+            "ticks": ticks_out,
+            "count": len(ticks_out),
+            "total_raw": total_raw,
+            "engine": ACTIVE_TICK_ENGINE,
+        }
+
+    def get_ticks_since(
+        self,
+        symbol: str,
+        since_ms: int,
+        max_ticks: int = 2000,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any], float]:
+        """Fetch recent ticks at or after since_ms UTC along with latest tick snapshot and point."""
+        capped = max(1, min(int(max_ticks), 10_000))
+        with self._lock:
+            self._ensure_connected_unlocked()
+            info = self._select_symbol_unlocked(symbol)
+            tz_offset = self._get_tz_offset_seconds_unlocked(info.name)
+            point = float(info.point)
+            dt_from = datetime.fromtimestamp(
+                max(0, int(since_ms // 1000) - 1 + tz_offset), tz=timezone.utc
+            )
+            raw = mt5.copy_ticks_from(info.name, dt_from, capped, mt5.COPY_TICKS_ALL)
+            latest_tick = self._build_tick_unlocked(info, tz_offset)
+
+        ticks: list[dict[str, Any]] = []
+        if raw is not None and len(raw) > 0:
+            for row in raw:
+                tk = _tick_to_dict(row, tz_offset)
+                if tk["time_ms"] >= since_ms and tk["price"] > 0.0:
+                    ticks.append(tk)
+        return ticks, latest_tick, point
+
+    def get_tick_bars_page(
+        self,
+        symbol: str,
+        ticks_per_bar: int,
+        limit: int = 1000,
+        to_ms: int | None = None,
+        from_ms: int | None = None,
+    ) -> dict[str, Any]:
+        """Fetch historical MT5 ticks and aggregate them into N-tick OHLCV bars."""
+        capped_limit = max(1, min(int(limit), 2000))
+        max_raw_ticks = 200_000
+        needed_ticks = min(capped_limit * ticks_per_bar, max_raw_ticks)
+
+        with self._lock:
+            self._ensure_connected_unlocked()
+            info = self._select_symbol_unlocked(symbol)
+            tz_offset = self._get_tz_offset_seconds_unlocked(info.name)
+            point = float(info.point)
+            latest_tick = self._build_tick_unlocked(info, tz_offset)
+
+        if to_ms is not None:
+            end_utc_ms = to_ms - 1
+        elif latest_tick["time_ms"] > 0:
+            end_utc_ms = latest_tick["time_ms"] + 60_000
+        else:
+            end_utc_ms = int(time.time() * 1000)
+        # Expand lookback windows until we gather enough ticks or hit 14 days
+        lookback_windows_sec = (3_600, 21_600, 86_400, 3 * 86_400, 7 * 86_400, 14 * 86_400)
+        best_raw: Any = None
+
+        for span_sec in lookback_windows_sec:
+            start_utc_ms = end_utc_ms - span_sec * 1000
+            if from_ms is not None and start_utc_ms < from_ms:
+                start_utc_ms = from_ms
+
+            with self._lock:
+                self._ensure_connected_unlocked()
+                dt_from = datetime.fromtimestamp(
+                    max(0, int(start_utc_ms // 1000) - 1 + tz_offset), tz=timezone.utc
+                )
+                dt_to = datetime.fromtimestamp(
+                    max(0, int(end_utc_ms // 1000) + 2 + tz_offset), tz=timezone.utc
+                )
+                raw = mt5.copy_ticks_range(info.name, dt_from, dt_to, mt5.COPY_TICKS_ALL)
+
+            if raw is not None and len(raw) > 0:
+                best_raw = raw
+                if len(raw) >= needed_ticks:
+                    break
+            if from_ms is not None and start_utc_ms <= from_ms:
+                break
+
+        if best_raw is None or len(best_raw) == 0:
+            return {"bars": [], "has_more": False}
+
+        bars = aggregate_mt5_ticks_to_bars(
+            raw=best_raw,
+            ticks_per_bar=ticks_per_bar,
+            tz_offset_seconds=tz_offset,
+            point=point,
+            from_ms=from_ms,
+            to_ms=to_ms,
+            max_bars=capped_limit,
+            seq_start=0,
+        )
+
+        return {
+            "bars": bars,
+            "has_more": len(bars) > 0,
+        }
+
     def get_bars_page(
         self,
         symbol: str,
@@ -361,6 +617,15 @@ class MT5Client:
         from_ms: int | None = None,
     ) -> dict[str, Any]:
         """Fetch historical OHLCV bars with retry-on-empty backfill and X-MT5-Has-More flag."""
+        ticks_per_bar = parse_tick_timeframe(timeframe)
+        if ticks_per_bar is not None:
+            return self.get_tick_bars_page(
+                symbol=symbol,
+                ticks_per_bar=ticks_per_bar,
+                limit=limit,
+                to_ms=to_ms,
+                from_ms=from_ms,
+            )
         mt5_tf = resolve_mt5_timeframe(timeframe)
         capped_limit = max(1, min(int(limit), 5000))
 

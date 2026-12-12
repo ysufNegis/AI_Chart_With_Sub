@@ -162,6 +162,13 @@ function normalizeTimeframe(rawTf: string): string {
   if (trimmed === '1M' || trimmed === '1D' || trimmed === 'W') {
     return trimmed;
   }
+  const tickMatch = /^(\d*)\s*[tT]$/.exec(trimmed);
+  if (tickMatch) {
+    const count = tickMatch[1] ? parseInt(tickMatch[1], 10) : 1;
+    if (Number.isFinite(count) && count >= 1) {
+      return `${count}T`;
+    }
+  }
   const lower = trimmed.toLowerCase();
   if (lower === 'm') {
     return '1M';

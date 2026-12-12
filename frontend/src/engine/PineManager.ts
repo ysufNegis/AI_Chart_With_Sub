@@ -65,6 +65,7 @@ export interface StrategyReportDetail {
   strategy?: StrategyState;
   tradeCount: number;
   recentTrades: StrategyTrade[];
+  allTrades: StrategyTrade[];
   warnings: string[];
   barCount: number;
 }
@@ -226,6 +227,7 @@ export class PineManager {
       strategy: run.strategy,
       tradeCount: trades.length,
       recentTrades: trades.slice(-20),
+      allTrades: [...trades],
       warnings: run.warnings.map((w) => w.message),
       barCount: run.bar + 1,
     };

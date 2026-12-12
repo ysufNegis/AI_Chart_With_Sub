@@ -8,6 +8,12 @@ import type {
 } from '@luxalgo/vela';
 
 export const MT5_SUPPORTED_TIMEFRAMES = [
+  '1T',
+  '10T',
+  '50T',
+  '100T',
+  '500T',
+  '1000T',
   '1',
   '5',
   '15',
@@ -18,6 +24,29 @@ export const MT5_SUPPORTED_TIMEFRAMES = [
   'W',
   '1M',
 ] as const;
+
+export function isTickTimeframe(timeframe: string): boolean {
+  return /^\d*\s*[tT]$/.test(timeframe.trim());
+}
+
+export interface Mt5HistoricalTick {
+  time_ms: number;
+  bid: number;
+  ask: number;
+  last: number;
+  price: number;
+  volume: number;
+  flags: number;
+}
+
+export interface Mt5HistoricalTicksResult {
+  symbol: string;
+  from_ms: number;
+  to_ms: number;
+  ticks: Mt5HistoricalTick[];
+  count: number;
+  total_raw: number;
+}
 
 export interface Mt5Bar extends OHLCV {
   spread?: number;
@@ -105,6 +134,7 @@ export class Mt5Provider implements DataProvider {
   private readonly latestTickBySymbol = new Map<string, Mt5Tick>();
   private readonly tickListeners = new Map<string, Set<(tick: Mt5Tick) => void>>();
   private readonly exhaustedListeners = new Set<(info: { symbol: string; timeframe: string }) => void>();
+  private readonly historicalTickCache = new Map<string, Mt5HistoricalTicksResult>();
 
   private cacheKey(symbol: string, timeframe: string): string {
     return `${stripPrefix(symbol).toUpperCase()}|${timeframe}`;
@@ -114,14 +144,20 @@ export class Mt5Provider implements DataProvider {
     return stripPrefix(symbol).toUpperCase();
   }
 
+  private barIdentityKey(bar: Mt5Bar): string {
+    return typeof bar.seq === 'number' && Number.isFinite(bar.seq)
+      ? `${bar.time}:${bar.seq}`
+      : String(bar.time);
+  }
+
   private mergeBars(symbol: string, timeframe: string, incoming: readonly Mt5Bar[]): void {
     if (incoming.length === 0) {
       return;
     }
     const key = this.cacheKey(symbol, timeframe);
-    const merged = new Map<number, Mt5Bar>();
+    const merged = new Map<string, Mt5Bar>();
     for (const bar of this.barCache.get(key) ?? []) {
-      merged.set(bar.time, bar);
+      merged.set(this.barIdentityKey(bar), bar);
     }
     let spreadMap = this.barSpreadIndex.get(key);
     if (!spreadMap) {
@@ -130,13 +166,15 @@ export class Mt5Provider implements DataProvider {
     }
     for (const bar of incoming) {
       if (Number.isFinite(bar.time)) {
-        merged.set(bar.time, bar);
+        merged.set(this.barIdentityKey(bar), bar);
         if (typeof bar.spread === 'number' && Number.isFinite(bar.spread)) {
           spreadMap.set(bar.time, bar.spread);
         }
       }
     }
-    const sorted = Array.from(merged.values()).sort((a, b) => a.time - b.time);
+    const sorted = Array.from(merged.values()).sort(
+      (a, b) => a.time - b.time || (a.seq ?? 0) - (b.seq ?? 0),
+    );
     const capped = sorted.length > 200000 ? sorted.slice(-200000) : sorted;
     this.barCache.set(key, capped);
     if (spreadMap.size > 200000) {
@@ -300,7 +338,7 @@ export class Mt5Provider implements DataProvider {
       ticker: clean,
       timezone: 'Etc/UTC',
       timeframes: {
-        finest: '1',
+        finest: '1T',
         default: '60',
         list: MT5_SUPPORTED_TIMEFRAMES,
       },
@@ -341,13 +379,15 @@ export class Mt5Provider implements DataProvider {
     const headerHasMore = resp.headers.get('X-MT5-Has-More');
     const payload = (await resp.json()) as BackendBarsResponse;
 
-    const deduped = new Map<number, Mt5Bar>();
+    const deduped = new Map<string, Mt5Bar>();
     for (const bar of payload.bars ?? []) {
       if (Number.isFinite(bar.time)) {
-        deduped.set(bar.time, bar);
+        deduped.set(this.barIdentityKey(bar), bar);
       }
     }
-    const sorted = Array.from(deduped.values()).sort((a, b) => a.time - b.time);
+    const sorted = Array.from(deduped.values()).sort(
+      (a, b) => a.time - b.time || (a.seq ?? 0) - (b.seq ?? 0),
+    );
     this.mergeBars(clean, timeframe, sorted);
 
     const hasMore =
@@ -386,6 +426,59 @@ export class Mt5Provider implements DataProvider {
     });
 
     return sorted;
+  }
+
+  async getHistoricalTicks(
+    ticker: string,
+    fromMs: number,
+    toMs: number,
+    options?: { maxTicks?: number; signal?: AbortSignal },
+  ): Promise<Mt5HistoricalTicksResult> {
+    const clean = stripPrefix(ticker);
+    const from = Math.floor(fromMs);
+    const to = Math.floor(toMs);
+    const maxTicks = Math.max(1, Math.min(Math.floor(options?.maxTicks ?? 20_000), 100_000));
+    if (!clean || !Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
+      return { symbol: clean, from_ms: from, to_ms: to, ticks: [], count: 0, total_raw: 0 };
+    }
+
+    const cacheKey = `${clean.toUpperCase()}|${from}|${to}|${maxTicks}`;
+    const cached = this.historicalTickCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const params = new URLSearchParams({
+      symbol: clean,
+      from_ms: String(from),
+      to_ms: String(to),
+      max_ticks: String(maxTicks),
+    });
+
+    const resp = await fetch(`${this.baseUrl}/api/mt5/ticks?${params.toString()}`, {
+      signal: options?.signal,
+    });
+    if (!resp.ok) {
+      throw new Error(`MT5 ticks request failed (${resp.status}) for ${clean}`);
+    }
+    const payload = (await resp.json()) as Mt5HistoricalTicksResult;
+    const normalized: Mt5HistoricalTicksResult = {
+      symbol: payload.symbol ?? clean,
+      from_ms: payload.from_ms ?? from,
+      to_ms: payload.to_ms ?? to,
+      ticks: Array.isArray(payload.ticks) ? payload.ticks : [],
+      count: payload.count ?? (Array.isArray(payload.ticks) ? payload.ticks.length : 0),
+      total_raw: payload.total_raw ?? payload.count ?? 0,
+    };
+
+    this.historicalTickCache.set(cacheKey, normalized);
+    if (this.historicalTickCache.size > 120) {
+      const oldestKey = this.historicalTickCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.historicalTickCache.delete(oldestKey);
+      }
+    }
+    return normalized;
   }
 
   subscribe(ticker: string, timeframe: string, onBar: (bar: OHLCV) => void): () => void {

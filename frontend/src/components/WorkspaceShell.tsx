@@ -4,6 +4,11 @@ import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { registerAiSidePanel } from '../adapters/AiSidePanel';
 import { registerMt5VelaPlugins } from '../adapters/Mt5Indicators';
 import { registerPineEditorPanel } from '../adapters/PineEditorPanel';
+import {
+  mountReplayOverlay,
+  registerReplayTopbarAction,
+  type ReplayOverlayHandle,
+} from '../adapters/ReplayBarPlugin';
 import { ActionDispatcher } from '../engine/ActionDispatcher';
 import { ChartRpcClient } from '../engine/ChartRpcClient';
 import { PineManager, createPineWorkerEngine } from '../engine/PineManager';
@@ -51,10 +56,12 @@ export function WorkspaceShell({
     let workspaceRef: VelaWorkspace | null = null;
     let dispatcherRef: ActionDispatcher | null = null;
     let rpcClientRef: ChartRpcClient | null = null;
+    let replayOverlayRef: ReplayOverlayHandle | null = null;
 
     tradeSignalStore.bindProvider(provider);
     registerMt5VelaPlugins(provider);
-    registerPineEditorPanel({ pineManager });
+    registerReplayTopbarAction();
+    registerPineEditorPanel({ pineManager, provider });
     registerAiSidePanel({
       provider,
       pineManager,
@@ -81,11 +88,13 @@ export function WorkspaceShell({
       watermark: true,
       bottombar: true,
       sidebar: true,
-      defaultLanguage: getLang(),
+      defaultLanguage: 'pine',
+      locale: getLang(),
       theme: NEGIS_OBSIDIAN_THEME,
       persist: false,
     });
     workspaceRef = workspace;
+    replayOverlayRef = mountReplayOverlay(workspace, el, provider);
 
     const dispatcher = new ActionDispatcher({
       getChart: () => workspaceRef?.chart ?? null,
@@ -144,6 +153,9 @@ export function WorkspaceShell({
     });
 
     const maybeBackfillMore = (visibleFromMs: number) => {
+      if (workspace.replay.state.active) {
+        return;
+      }
       const sym = stripPrefix(workspace.chart.market.symbol ?? '');
       const tf = workspace.chart.market.timeframe ?? '';
       if (
@@ -205,6 +217,7 @@ export function WorkspaceShell({
       unsubHistoryComplete();
       unsubViewport();
       rpcClient.disconnect();
+      replayOverlayRef?.destroy();
       workspace.destroy();
     };
   }, [provider, pineManager]);

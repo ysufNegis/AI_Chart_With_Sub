@@ -1178,3 +1178,308 @@ body,
   color: #f87171;
   font-weight: 600;
 }
+
+/* Tick-Driven Backtest Engine Controls */
+.nc-bt-tick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: #14161b;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 11px;
+  color: #d1d5db;
+}
+
+.nc-bt-tick-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  font-weight: 500;
+  color: #e5e7eb;
+  margin-right: auto;
+}
+
+.nc-bt-tick-toggle input {
+  accent-color: #089981;
+  cursor: pointer;
+}
+
+.nc-bt-tick-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #9ca3af;
+  font-size: 10.5px;
+}
+
+.nc-bt-tick-num {
+  width: 46px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #0e1014;
+  color: #f3f4f6;
+  font-family: var(--vela-font-mono, ui-monospace, Consolas, monospace);
+  font-size: 11px;
+  outline: none;
+}
+
+.nc-bt-tick-num:focus {
+  border-color: #089981;
+}
+
+.nc-bt-tick-banner {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  margin-bottom: 8px;
+  border-radius: 7px;
+  background: rgba(8, 153, 129, 0.08);
+  border: 1px solid rgba(8, 153, 129, 0.22);
+  font-size: 11px;
+  color: #d1d5db;
+  font-family: var(--vela-font-mono, ui-monospace, Consolas, monospace);
+}
+
+.nc-bt-tick-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.nc-bt-tick-dot.is-real {
+  background: #34d399;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.65);
+}
+
+.nc-bt-tick-dot.is-synth {
+  background: #fbbf24;
+  box-shadow: 0 0 6px rgba(251, 191, 36, 0.65);
+}
+
+/* TradingView / VelaChart Bar Replay Overlay */
+.vela-workspace-host.is-replay-picking {
+  cursor: crosshair;
+}
+
+.nc-replay-pick-banner {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(18, 21, 28, 0.94);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+  color: #e5e7eb;
+  pointer-events: auto;
+}
+
+.nc-replay-pick-banner[hidden] {
+  display: none;
+}
+
+.nc-replay-pick-text {
+  font-weight: 500;
+  color: #93c5fd;
+  white-space: nowrap;
+}
+
+.nc-replay-pill-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e5e7eb;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.nc-replay-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.nc-replay-pill-btn.is-danger {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.3);
+}
+
+.nc-replay-pill-btn.is-danger:hover {
+  background: rgba(248, 113, 113, 0.16);
+}
+
+.nc-replay-cutline {
+  position: absolute;
+  top: 42px;
+  bottom: 28px;
+  width: 0;
+  border-left: 2px dashed #3b82f6;
+  pointer-events: none;
+  z-index: 55;
+}
+
+.nc-replay-cutline[hidden] {
+  display: none;
+}
+
+.nc-replay-cutline-tag {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 10px;
+  font-family: var(--vela-font-mono, ui-monospace, Consolas, monospace);
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.nc-replay-bar {
+  position: absolute;
+  bottom: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 65;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: rgba(17, 20, 26, 0.94);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  color: #e5e7eb;
+  font-size: 11.5px;
+  user-select: none;
+}
+
+.nc-replay-bar[hidden] {
+  display: none;
+}
+
+.nc-replay-drag {
+  cursor: grab;
+  color: #6b7280;
+  font-size: 12px;
+  padding: 0 2px;
+  letter-spacing: -1px;
+}
+
+.nc-replay-drag:active {
+  cursor: grabbing;
+}
+
+.nc-replay-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #181c24;
+  color: #d1d5db;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.nc-replay-btn:hover:not(:disabled) {
+  background: #232936;
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.nc-replay-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.nc-replay-btn.is-primary {
+  background: #089981;
+  border-color: rgba(52, 211, 153, 0.4);
+  color: #ffffff;
+}
+
+.nc-replay-btn.is-primary:hover {
+  background: #0ab196;
+}
+
+.nc-replay-btn.is-danger {
+  color: #f87171;
+}
+
+.nc-replay-btn.is-danger:hover {
+  background: rgba(248, 113, 113, 0.15);
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.nc-replay-select {
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #14171f;
+  color: #e5e7eb;
+  font-size: 11px;
+  outline: none;
+  cursor: pointer;
+}
+
+.nc-replay-select:focus {
+  border-color: #089981;
+}
+
+.nc-replay-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  font-family: var(--vela-font-mono, ui-monospace, Consolas, monospace);
+  background: rgba(255, 255, 255, 0.06);
+  color: #9ca3af;
+  white-space: nowrap;
+}
+
+.nc-replay-badge.is-real {
+  background: rgba(8, 153, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.3);
+}
+
+.nc-replay-badge.is-synth {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.3);
+}
+
+.nc-replay-status {
+  font-family: var(--vela-font-mono, ui-monospace, Consolas, monospace);
+  font-size: 10.5px;
+  color: #9ca3af;
+  white-space: nowrap;
+  padding: 0 4px;
+}
