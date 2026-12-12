@@ -7,6 +7,7 @@ import {
   type SeriesPoint,
   type WidgetContext,
 } from '@luxalgo/vela';
+import { L, getLang, setLang } from '../i18n';
 import {
   stripPrefix,
   type Mt5Bar,
@@ -29,6 +30,10 @@ function registerMt5Icons(): void {
   registerIcon(
     'mt5-spread',
     '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 13h12"/><path d="M4 13V8M8 13V5M12 13V9"/></svg>',
+  );
+  registerIcon(
+    'nc-lang-globe',
+    '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2a9 9 0 0 1 0 12M8 2a9 9 0 0 0 0 12"/></svg>',
   );
 }
 
@@ -255,10 +260,15 @@ export function registerMt5VelaPlugins(provider: Mt5Provider): void {
     align: 'right',
     order: 10,
     icon: 'mt5-bidask',
-    label: 'Bid/Ask Çizgileri',
+    label: L('Bid/Ask Çizgileri', 'Bid/Ask Lines'),
     run: (ctx) => {
       const added = toggleNativeIndicator(ctx, 'mt5.bidask');
-      ctx.toast(added ? 'Bid / Ask çizgileri açıldı' : 'Bid / Ask çizgileri kapatıldı', 'info');
+      ctx.toast(
+        added
+          ? L('Bid / Ask çizgileri açıldı', 'Bid / Ask lines enabled')
+          : L('Bid / Ask çizgileri kapatıldı', 'Bid / Ask lines disabled'),
+        'info',
+      );
     },
   });
 
@@ -271,7 +281,26 @@ export function registerMt5VelaPlugins(provider: Mt5Provider): void {
     label: 'MT5 Spread',
     run: (ctx) => {
       const added = toggleNativeIndicator(ctx, 'mt5.spread');
-      ctx.toast(added ? 'MT5 Spread alt paneli açıldı' : 'MT5 Spread alt paneli kapatıldı', 'info');
+      ctx.toast(
+        added
+          ? L('MT5 Spread alt paneli açıldı', 'MT5 Spread sub-pane enabled')
+          : L('MT5 Spread alt paneli kapatıldı', 'MT5 Spread sub-pane disabled'),
+        'info',
+      );
+    },
+  });
+
+  registerWidgetAction({
+    id: 'nc-toggle-lang',
+    target: 'topbar',
+    align: 'right',
+    order: 13,
+    icon: 'nc-lang-globe',
+    label: getLang() === 'en' ? 'TR' : 'EN',
+    run: () => {
+      const next = getLang() === 'en' ? 'tr' : 'en';
+      setLang(next);
+      window.location.reload();
     },
   });
 
@@ -296,7 +325,7 @@ export function registerMt5VelaPlugins(provider: Mt5Provider): void {
       const historyBadge = document.createElement('span');
       historyBadge.className = 'vela-mt5-hud-item vela-mt5-hud-history';
       historyBadge.setAttribute('data-testid', 'mt5-history-status');
-      historyBadge.textContent = 'Geçmiş: yükleniyor...';
+      historyBadge.textContent = L('Geçmiş: yükleniyor...', 'History: loading...');
 
       const controls = document.createElement('div');
       controls.className = 'vela-mt5-hud-controls';
@@ -308,14 +337,17 @@ export function registerMt5VelaPlugins(provider: Mt5Provider): void {
       gotoInput.type = 'text';
       gotoInput.className = 'nc-goto-input';
       gotoInput.setAttribute('data-testid', 'goto-datetime-input');
-      gotoInput.placeholder = 'YYYY-AA-GG SS:DD';
-      gotoInput.title = 'Örnek: 2026-06-15 14:30 veya 15.06.2026 14:30 (UTC)';
+      gotoInput.placeholder = L('YYYY-AA-GG SS:DD', 'YYYY-MM-DD HH:MM');
+      gotoInput.title = L(
+        'Örnek: 2026-06-15 14:30 veya 15.06.2026 14:30 (UTC)',
+        'Example: 2026-06-15 14:30 or 15.06.2026 14:30 (UTC)',
+      );
 
       const gotoBtn = document.createElement('button');
       gotoBtn.type = 'submit';
       gotoBtn.className = 'vela-mt5-hud-btn';
       gotoBtn.setAttribute('data-testid', 'goto-datetime-btn');
-      gotoBtn.textContent = 'Tarihe Git';
+      gotoBtn.textContent = L('Tarihe Git', 'Go to Date');
 
       gotoForm.append(gotoInput, gotoBtn);
 
@@ -323,12 +355,18 @@ export function registerMt5VelaPlugins(provider: Mt5Provider): void {
         ev.preventDefault();
         const targetMs = parseUtcDateTimeInput(gotoInput.value);
         if (targetMs === null) {
-          ctx.toast('Geçersiz tarih/saat. Örnek: 2026-06-15 14:30 veya 15.06.2026', 'error');
+          ctx.toast(
+            L(
+              'Geçersiz tarih/saat. Örnek: 2026-06-15 14:30 veya 15.06.2026',
+              'Invalid date/time. Example: 2026-06-15 14:30',
+            ),
+            'error',
+          );
           return;
         }
         void (async () => {
           gotoBtn.disabled = true;
-          gotoBtn.textContent = 'Gidiliyor...';
+          gotoBtn.textContent = L('Gidiliyor...', 'Loading...');
           try {
             const sym = stripPrefix(ctx.symbol);
             const tf = ctx.timeframe;
@@ -359,7 +397,13 @@ export function registerMt5VelaPlugins(provider: Mt5Provider): void {
               const earliest = cached[0].time;
               const earliestLabel = new Date(earliest).toISOString().slice(0, 16).replace('T', ' ');
               ctx.chart.setVisibleRange({ from: earliest, to: earliest + span });
-              ctx.toast(`En eski mevcut bar (${earliestLabel} UTC) gösteriliyor`, 'info');
+              ctx.toast(
+                L(
+                  `En eski mevcut bar (${earliestLabel} UTC) gösteriliyor`,
+                  `Showing earliest available bar (${earliestLabel} UTC)`,
+                ),
+                'info',
+              );
             } else {
               ctx.chart.setVisibleRange({
                 from: targetMs - span * 0.5,
@@ -367,10 +411,10 @@ export function registerMt5VelaPlugins(provider: Mt5Provider): void {
               });
             }
           } catch {
-            ctx.toast('Belirtilen tarihe gidilemedi.', 'error');
+            ctx.toast(L('Belirtilen tarihe gidilemedi.', 'Could not jump to target date.'), 'error');
           } finally {
             gotoBtn.disabled = false;
-            gotoBtn.textContent = 'Tarihe Git';
+            gotoBtn.textContent = L('Tarihe Git', 'Go to Date');
           }
         })();
       });
@@ -424,7 +468,7 @@ export function registerMt5VelaPlugins(provider: Mt5Provider): void {
             ? new Date(earliestTime).toISOString().slice(0, 16).replace('T', ' ')
             : '--';
         if (genesisReached || !hasMore) {
-          historyBadge.textContent = `${loadedBars} bar • ${earliestStr} • En eski MT5 barına ulaşıldı`;
+          historyBadge.textContent = `${loadedBars} bar • ${earliestStr} • ${L('En eski MT5 barına ulaşıldı', 'Earliest MT5 bar reached')}`;
           historyBadge.classList.add('is-genesis');
         } else {
           historyBadge.textContent = `${loadedBars} bar • ${earliestStr}`;

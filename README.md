@@ -1,5 +1,7 @@
 <div align="center">
 
+<p><strong>🇹🇷 Türkçe</strong> | <a href="README.en.md">🇬🇧 English</a></p>
+
 <img src="docs/images/negischart-banner.jpg" alt="NegisChart — Ücretsiz Pro Grafik, Bağımsız Aracı Kurum Verisi ve API Key'siz AI Trading Terminali" width="100%" />
 
 # NegisChart
@@ -66,10 +68,11 @@ Tarayıcı (http://127.0.0.1:8000 — FastAPI tarafından servis edilen frontend
 
 ## Öne Çıkan Özellikler
 
+- **Pine Editör & Backtest Raporu:** Satır numaralı yerleşik Pine Script v5 kod editörü, hazır şablonlar ve TradingView/VelaChart uyumlu Strateji Testi sekmesi (Net Kar, Win Rate, Profit Factor, Max Drawdown, Sharpe ve tıklanabilir işlem geçmişi tablosu).
+- **Tarihe & Saate Git:** Alt çubuktan `YYYY-AA-GG SS:DD` yazarak grafikte doğrudan o zamana odaklanma (eksik barları otomatik indirir).
 - **Canlı Spread & Bar Bazlı Spread:** Üstte canlı Bid/Ask çizgileri, alt HUD şeridinde anlık spread ve imleç altındaki barın tarihsel spread değeri (`mt5.spread` alt paneli dahil).
 - **Derin Geçmiş Yükleme:** Geriye doğru kaydırdıkça 5.000 barlık bloklar halinde otomatik zincirleme geçmiş yükleme ve 200.000 bara kadar ön yüz önbelleği.
-- **Sohbet Geçmişi ve SQLite Kalıcılığı:** `Sohbet` ve `Tüm sohbetler` sekmeleriyle geçmiş AI oturumlarını saklama, yeniden açma ve silme.
-- **Çizim İzolasyonu (`source: "ai"`):** AI'ın eklediği çizimler, işaretler ve sinyal kutuları kullanıcının kendi çizimlerinden ayrı tutulur ve tek tıkla temizlenebilir.
+- **Sohbet Geçmişi, Çoklu Dil (TR/EN) & LAN Erişimi:** `Sohbet` / `Tüm sohbetler` sekmeleriyle SQLite kalıcılığı, üst çubuktan tek tıkla Türkçe/İngilizce geçişi ve aynı yerel ağdaki cihazlardan erişim.
 
 ---
 

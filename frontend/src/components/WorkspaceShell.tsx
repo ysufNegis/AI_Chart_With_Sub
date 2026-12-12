@@ -8,6 +8,7 @@ import { ActionDispatcher } from '../engine/ActionDispatcher';
 import { ChartRpcClient } from '../engine/ChartRpcClient';
 import { PineManager, createPineWorkerEngine } from '../engine/PineManager';
 import { tradeSignalStore } from '../engine/TradeSignalStore';
+import { getLang } from '../i18n';
 import {
   MT5_SUPPORTED_TIMEFRAMES,
   Mt5Provider,
@@ -80,6 +81,7 @@ export function WorkspaceShell({
       watermark: true,
       bottombar: true,
       sidebar: true,
+      defaultLanguage: getLang(),
       theme: NEGIS_OBSIDIAN_THEME,
       persist: false,
     });

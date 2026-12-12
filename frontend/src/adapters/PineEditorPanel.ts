@@ -13,6 +13,7 @@ import {
   type PineManager,
   type StrategyReportDetail,
 } from '../engine/PineManager';
+import { L } from '../i18n';
 
 export interface PineEditorPanelDeps {
   pineManager: PineManager;
@@ -71,7 +72,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
     align: 'right',
     order: 12,
     icon: 'nc-pine-code',
-    label: 'Pine Editör',
+    label: L('Pine Editör', 'Pine Editor'),
     run: (ctx) => {
       ctx.togglePanel('pine-editor');
     },
@@ -79,7 +80,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
 
   registerSidePanel({
     id: 'pine-editor',
-    title: 'Pine Editör',
+    title: L('Pine Editör', 'Pine Editor'),
     icon: 'nc-pine-code',
     order: 2,
     width: 420,
@@ -105,12 +106,12 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
 
       const customOpt = document.createElement('option');
       customOpt.value = '';
-      customOpt.textContent = 'Şablonlar...';
+      customOpt.textContent = L('Şablonlar...', 'Templates...');
       templateSelect.appendChild(customOpt);
 
       const blankOpt = document.createElement('option');
       blankOpt.value = '__blank__';
-      blankOpt.textContent = '+ Boş İndikatör';
+      blankOpt.textContent = L('+ Boş İndikatör', '+ Blank Indicator');
       templateSelect.appendChild(blankOpt);
 
       for (const s of STARTER_SCRIPTS) {
@@ -124,8 +125,8 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
       runBtn.type = 'button';
       runBtn.className = 'nc-pine-run-btn';
       runBtn.setAttribute('data-testid', 'pine-editor-run-btn');
-      runBtn.title = 'Kodu derle ve grafiğe ekle (Ctrl+Enter)';
-      runBtn.textContent = 'Grafiğe Ekle';
+      runBtn.title = L('Kodu derle ve grafiğe ekle (Ctrl+Enter)', 'Compile and add to chart (Ctrl+Enter)');
+      runBtn.textContent = L('Grafiğe Ekle', 'Add to Chart');
 
       hdrControls.append(templateSelect, runBtn);
       header.slot.replaceChildren(hdrControls);
@@ -162,7 +163,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
       // Status / compiler output bar
       const statusBar = document.createElement('div');
       statusBar.className = 'nc-pine-status';
-      statusBar.textContent = 'Pine Script v5 · Çalıştırmak için Ctrl+Enter';
+      statusBar.textContent = L('Pine Script v5 · Çalıştırmak için Ctrl+Enter', 'Pine Script v5 · Press Ctrl+Enter to run');
 
       // Active scripts list on the chart
       const activeBox = document.createElement('div');
@@ -170,7 +171,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
 
       const activeHead = document.createElement('div');
       activeHead.className = 'nc-pine-active-head';
-      activeHead.textContent = 'Grafikteki Scriptler';
+      activeHead.textContent = L('Grafikteki Scriptler', 'Active Scripts');
 
       const activeList = document.createElement('div');
       activeList.className = 'nc-pine-active-list';
@@ -188,12 +189,12 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
       const editorTabBtn = document.createElement('button');
       editorTabBtn.type = 'button';
       editorTabBtn.className = 'nc-ai-tab is-active';
-      editorTabBtn.textContent = 'Editör';
+      editorTabBtn.textContent = L('Editör', 'Editor');
 
       const reportTabBtn = document.createElement('button');
       reportTabBtn.type = 'button';
       reportTabBtn.className = 'nc-ai-tab';
-      reportTabBtn.textContent = 'Backtest Raporu';
+      reportTabBtn.textContent = L('Backtest Raporu', 'Strategy Tester');
 
       tabBar.append(editorTabBtn, reportTabBtn);
       tabBarWrap.appendChild(tabBar);
@@ -213,7 +214,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
       const reportRefreshBtn = document.createElement('button');
       reportRefreshBtn.type = 'button';
       reportRefreshBtn.className = 'nc-pine-remove-btn';
-      reportRefreshBtn.textContent = 'Yenile';
+      reportRefreshBtn.textContent = L('Yenile', 'Refresh');
 
       reportHeader.append(reportSelect, reportRefreshBtn);
 
@@ -374,20 +375,20 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
 
         const kpis: Array<{ label: string; value: string; sub?: string; tone?: 'pos' | 'neg' }> = [
           {
-            label: 'Net Kar',
+            label: L('Net Kar', 'Net Profit'),
             value: `${s.netPnl >= 0 ? '+' : ''}${s.netPnl.toFixed(2)}`,
             sub: `${m.netPct >= 0 ? '+' : ''}${m.netPct.toFixed(2)}%`,
             tone: s.netPnl >= 0 ? 'pos' : 'neg',
           },
           {
-            label: 'Kazanç Oranı',
+            label: L('Kazanç Oranı', 'Win Rate'),
             value: `${m.winRate.toFixed(1)}%`,
-            sub: `${s.wins}K / ${s.losses}Z`,
+            sub: `${s.wins}W / ${s.losses}L`,
           },
           {
             label: 'Profit Factor',
             value: m.pf,
-            sub: `Brüt: +${s.grossProfit.toFixed(0)} / -${s.grossLoss.toFixed(0)}`,
+            sub: `${L('Brüt', 'Gross')}: +${s.grossProfit.toFixed(0)} / -${s.grossLoss.toFixed(0)}`,
           },
           {
             label: 'Max Drawdown',
@@ -396,14 +397,14 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
             tone: 'neg',
           },
           {
-            label: 'Toplam İşlem',
+            label: L('Toplam İşlem', 'Total Trades'),
             value: String(detail.tradeCount),
             sub: `${detail.barCount} bar`,
           },
           {
-            label: typeof s.sharpe === 'number' ? 'Sharpe / Equity' : 'Bakiye (Equity)',
+            label: typeof s.sharpe === 'number' ? 'Sharpe' : L('Bakiye (Equity)', 'Equity'),
             value: typeof s.sharpe === 'number' ? s.sharpe.toFixed(2) : s.equity.toFixed(2),
-            sub: `Başlangıç: ${s.initialCapital.toFixed(0)}`,
+            sub: `${L('Başlangıç', 'Initial')}: ${s.initialCapital.toFixed(0)}`,
           },
         ];
 
@@ -430,13 +431,13 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
 
         const tradesHead = document.createElement('div');
         tradesHead.className = 'nc-bt-trades-head';
-        tradesHead.textContent = `Son İşlemler (${detail.recentTrades.length})`;
+        tradesHead.textContent = `${L('Son İşlemler', 'Recent Trades')} (${detail.recentTrades.length})`;
         reportBody.appendChild(tradesHead);
 
         if (detail.recentTrades.length === 0) {
           const noTrades = document.createElement('div');
           noTrades.className = 'nc-pine-active-empty';
-          noTrades.textContent = 'Henüz kapanmış veya açılmış işlem yok.';
+          noTrades.textContent = L('Henüz kapanmış veya açılmış işlem yok.', 'No trades executed yet.');
           reportBody.appendChild(noTrades);
           return;
         }
@@ -446,7 +447,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
         const table = document.createElement('table');
         table.className = 'nc-bt-table';
         table.innerHTML =
-          '<thead><tr><th>#</th><th>Yön</th><th>Giriş</th><th>Çıkış</th><th>K/Z</th></tr></thead>';
+          `<thead><tr><th>#</th><th>${L('Yön', 'Side')}</th><th>${L('Giriş', 'Entry')}</th><th>${L('Çıkış', 'Exit')}</th><th>${L('K/Z', 'P&L')}</th></tr></thead>`;
         const tbody = document.createElement('tbody');
         detail.recentTrades.forEach((t, idx) => {
           tbody.appendChild(renderTradeRow(idx, t));
@@ -612,7 +613,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
         }
 
         runBtn.disabled = true;
-        runBtn.textContent = 'Ekleniyor...';
+        runBtn.textContent = L('Ekleniyor...', 'Running...');
         try {
           const title = extractPineTitle(code);
           const report = await pm.runScript(chart, code, {
@@ -621,15 +622,15 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
           });
           if (report.ok && report.id) {
             activeScriptId = report.id;
-            ctx.toast(`"${report.title}" grafiğe eklendi`, 'info');
+            ctx.toast(`"${report.title}" ${L('grafiğe eklendi', 'added to chart')}`, 'info');
           } else {
-            ctx.toast(report.error ?? 'Pine Script hatası', 'error');
+            ctx.toast(report.error ?? L('Pine Script hatası', 'Pine Script error'), 'error');
           }
           renderReportStatus(report);
           renderActiveScripts();
         } finally {
           runBtn.disabled = false;
-          runBtn.textContent = 'Grafiğe Ekle';
+          runBtn.textContent = L('Grafiğe Ekle', 'Add to Chart');
         }
       };
 

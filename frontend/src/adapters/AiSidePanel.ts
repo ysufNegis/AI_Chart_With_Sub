@@ -16,6 +16,7 @@ import { buildChartContext } from '../context/ChartContextBuilder';
 import type { ActionDispatcher } from '../engine/ActionDispatcher';
 import type { PineManager } from '../engine/PineManager';
 import { tradeSignalStore, type TradeSignalRecord } from '../engine/TradeSignalStore';
+import { L } from '../i18n';
 import type { Mt5Provider } from '../providers/Mt5Provider';
 
 export interface AiSidePanelDeps {
@@ -164,7 +165,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
 
   registerSidePanel({
     id: 'ai-assistant',
-    title: 'AI Asistan',
+    title: L('AI Asistan', 'AI Assistant'),
     icon: 'vela-ai-sparkle',
     order: 1,
     width: 380,
@@ -256,12 +257,12 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
       const connPill = document.createElement('span');
       connPill.className = 'vela-ai-conn-pill';
       connPill.setAttribute('data-testid', 'ai-ws-status');
-      connPill.textContent = 'Bağlanıyor';
+      connPill.textContent = L('Bağlanıyor', 'Connecting');
 
       const snapBtn = document.createElement('button');
       snapBtn.type = 'button';
       snapBtn.className = 'vela-ai-hdr-btn';
-      snapBtn.title = 'Grafik PNG görüntüsünü isteme ekle';
+      snapBtn.title = L('Grafik PNG görüntüsünü isteme ekle', 'Attach chart PNG screenshot to prompt');
       snapBtn.textContent = 'PNG';
       snapBtn.addEventListener('click', () => {
         includeScreenshot = !includeScreenshot;
@@ -272,7 +273,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
       newChatBtn.type = 'button';
       newChatBtn.className = 'vela-ai-hdr-btn';
       newChatBtn.setAttribute('data-testid', 'ai-new-chat-btn');
-      newChatBtn.textContent = '+ Yeni';
+      newChatBtn.textContent = L('+ Yeni', '+ New');
 
       headerControls.append(connPill, snapBtn, newChatBtn);
       header.slot.replaceChildren(headerControls);
@@ -291,7 +292,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
       chatTabBtn.setAttribute('role', 'tab');
       chatTabBtn.setAttribute('aria-selected', 'true');
       chatTabBtn.innerHTML =
-        '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5l1.4 3.5L13 6.5l-3.6 1.5L8 11.5 6.6 8 3 6.5l3.6-1.5L8 1.5z"/></svg><span>Sohbet</span>';
+        `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5l1.4 3.5L13 6.5l-3.6 1.5L8 11.5 6.6 8 3 6.5l3.6-1.5L8 1.5z"/></svg><span>${L('Sohbet', 'Chat')}</span>`;
 
       const historyTabBtn = document.createElement('button');
       historyTabBtn.type = 'button';
@@ -299,7 +300,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
       historyTabBtn.setAttribute('role', 'tab');
       historyTabBtn.setAttribute('aria-selected', 'false');
       historyTabBtn.innerHTML =
-        '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7"/></svg><span>Tüm sohbetler</span>';
+        `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7"/></svg><span>${L('Tüm sohbetler', 'All chats')}</span>`;
 
       tabBar.append(chatTabBtn, historyTabBtn);
       tabBarWrap.appendChild(tabBar);
@@ -527,18 +528,21 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
 
       const emptyTitle = document.createElement('div');
       emptyTitle.className = 'nc-ai-empty-title';
-      emptyTitle.textContent = 'Hazır olduğunuzda buradayım';
+      emptyTitle.textContent = L('Hazır olduğunuzda buradayım', 'Ready when you are');
 
       const emptySub = document.createElement('div');
       emptySub.className = 'nc-ai-empty-desc';
-      emptySub.textContent = 'NegisChart AI · Grafik analizi, TP/SL sinyali veya Pine Script';
+      emptySub.textContent = L(
+        'NegisChart AI · Grafik analizi, TP/SL sinyali veya Pine Script',
+        'NegisChart AI · Chart analysis, TP/SL signals, or Pine Script',
+      );
 
       const quickPrompts = document.createElement('div');
       quickPrompts.className = 'nc-ai-quick-prompts';
       const quickSamples = [
-        'Grafiği analiz et, long/short sinyal üret',
-        'RSI + EMA kesişim stratejisi yaz',
-        'Önemli destek ve dirençleri çiz',
+        L('Grafiği analiz et, long/short sinyal üret', 'Analyze the chart and generate a long/short signal'),
+        L('RSI + EMA kesişim stratejisi yaz', 'Write an RSI + EMA crossover strategy'),
+        L('Önemli destek ve dirençleri çiz', 'Draw key support and resistance levels'),
       ];
       for (const sample of quickSamples) {
         const chip = document.createElement('button');
@@ -594,7 +598,10 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
       };
 
       const promptInput: AiPromptInputHandle = createAiPromptInput({
-        placeholder: 'İndikatör/strateji yazdır veya analiz + TP/SL iste...',
+        placeholder: L(
+          'İndikatör/strateji yazdır veya analiz + TP/SL iste...',
+          'Write an indicator/strategy or ask for analysis + TP/SL...',
+        ),
         files: false,
         tools: modelSelector.el,
         onStop: () => {
@@ -687,8 +694,10 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
 
       const disclaimer = document.createElement('div');
       disclaimer.className = 'nc-ai-disclaimer';
-      disclaimer.textContent =
-        'NegisChart AI hata yapabilir. İşlem yapmadan önce önemli sonuçları kontrol edin.';
+      disclaimer.textContent = L(
+        'NegisChart AI hata yapabilir. İşlem yapmadan önce önemli sonuçları kontrol edin.',
+        'NegisChart AI can make mistakes. Verify important results before trading.',
+      );
 
       promptHost.append(promptInput.el, disclaimer);
       body.append(tabBarWrap, signalsHost, historyView, conversation.el, promptHost);
@@ -803,7 +812,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
         ws = socket;
 
         socket.onopen = () => {
-          connPill.textContent = 'Hazır';
+          connPill.textContent = L('Hazır', 'Ready');
           connPill.classList.add('is-ok');
         };
 

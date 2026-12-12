@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { PineManager } from './engine/PineManager';
+import { L } from './i18n';
 import { Mt5Provider } from './providers/Mt5Provider';
 
 export function App() {
@@ -52,7 +53,7 @@ export function App() {
   if (booting) {
     return (
       <div className="boot-placeholder" data-testid="boot-placeholder">
-        MT5 bağlantısı hazırlanıyor...
+        {L('MT5 bağlantısı hazırlanıyor...', 'Preparing MT5 connection...')}
       </div>
     );
   }
