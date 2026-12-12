@@ -156,3 +156,38 @@ def test_accelerated_tick_engine_numpy_parity() -> None:
     assert len(ticks_out) == 4
     assert ticks_out[1]["price"] == 1.1015
 
+
+def test_mt5_order_requires_explicit_confirmation(monkeypatch: pytest.MonkeyPatch) -> None:
+    called = {"count": 0}
+
+    def fake_place(**kwargs):
+        called["count"] += 1
+        return {"ok": True, "order": 12345, "deal": 67890, "price": 2650.5, "volume": 0.1, "retcode": 10009, "comment": "ok"}
+
+    monkeypatch.setattr(mt5_client, "place_order", fake_place)
+    client = TestClient(app)
+
+    # Without confirm_live=True -> must be refused (HTTP 400)
+    denied = client.post(
+        "/api/mt5/order",
+        json={"symbol": "XAUUSD", "side": "buy", "order_type": "market", "volume": 0.1},
+    )
+    assert denied.status_code == 400
+    assert called["count"] == 0
+
+    # With confirm_live=True -> routed cleanly
+    ok = client.post(
+        "/api/mt5/order",
+        json={
+            "symbol": "XAUUSD",
+            "side": "buy",
+            "order_type": "market",
+            "volume": 0.1,
+            "confirm_live": True,
+        },
+    )
+    assert ok.status_code == 200
+    assert ok.json()["order"] == 12345
+    assert called["count"] == 1
+
+

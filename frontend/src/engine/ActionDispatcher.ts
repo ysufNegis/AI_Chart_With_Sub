@@ -246,7 +246,13 @@ export class ActionDispatcher {
   private getLoadedBars(chart: DispatcherChartLike) {
     const symbol = (chart.market.symbol ?? '').replace(/^MT5:/i, '');
     const timeframe = chart.market.timeframe ?? '';
-    return symbol && timeframe ? this.provider.getCachedBars(symbol, timeframe) : [];
+    const allBars = symbol && timeframe ? this.provider.getCachedBars(symbol, timeframe) : [];
+    const replayState = chart.replay?.state ?? null;
+    if (replayState && replayState.active && replayState.cursorTime !== null) {
+      const cursor = replayState.cursorTime;
+      return allBars.filter((b) => b.time <= cursor);
+    }
+    return allBars;
   }
 
   private validateTimeMs(timeMs: unknown, chart: DispatcherChartLike): string | null {

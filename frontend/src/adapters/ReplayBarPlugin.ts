@@ -33,6 +33,11 @@ const SPEED_PRESETS: readonly SpeedPreset[] = [
 
 let replayActionRegistered = false;
 let activeTriggerCallback: (() => void) | null = null;
+let replayActiveFlag = false;
+
+export function isReplayModeActive(): boolean {
+  return replayActiveFlag;
+}
 
 function formatUtcCursor(ms: number | null): string {
   if (ms === null || !Number.isFinite(ms) || ms <= 0) return '--';
@@ -282,6 +287,7 @@ export function mountReplayOverlay(
 
   const syncUi = (st?: ReplayState) => {
     const state = st ?? workspace.replay.state;
+    replayActiveFlag = state.active;
     barEl.hidden = !state.active;
     playPauseBtn.innerHTML = state.playing ? PAUSE_SVG : PLAY_SVG;
     stepTickBtn.disabled = replayMode === 'bar';
@@ -564,6 +570,7 @@ export function mountReplayOverlay(
     },
     destroy() {
       destroyed = true;
+      replayActiveFlag = false;
       activeTriggerCallback = null;
       hostEl.removeEventListener('pointermove', onHostPointerMove);
       hostEl.removeEventListener('click', onHostClickCapture, true);

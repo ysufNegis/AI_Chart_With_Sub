@@ -16,7 +16,7 @@ import { buildChartContext } from '../context/ChartContextBuilder';
 import type { ActionDispatcher } from '../engine/ActionDispatcher';
 import type { PineManager } from '../engine/PineManager';
 import { tradeSignalStore, type TradeSignalRecord } from '../engine/TradeSignalStore';
-import { L } from '../i18n';
+import { getLang, L } from '../i18n';
 import type { Mt5Provider } from '../providers/Mt5Provider';
 
 export interface AiSidePanelDeps {
@@ -103,7 +103,7 @@ function renderSignalCard(
   const removeBtn = document.createElement('button');
   removeBtn.type = 'button';
   removeBtn.className = 'vela-ai-signal-remove';
-  removeBtn.textContent = 'Kaldır';
+  removeBtn.textContent = L('Kaldır', 'Remove');
   removeBtn.addEventListener('click', () => onRemove(sig.id));
 
   top.append(left, removeBtn);
@@ -116,7 +116,7 @@ function renderSignalCard(
     const rows: Array<[string, string]> = [
       ['Entry', `${sig.entry_price}`],
       ['SL', `${sig.stop_loss}`],
-      ['Hedef', tpStr || '-'],
+      [L('Hedef', 'Target'), tpStr || '-'],
       ['Net R:R', `${sig.net_rr} (${sig.spread_points} pts)`],
     ];
     for (const [k, v] of rows) {
@@ -137,14 +137,14 @@ function renderSignalCard(
   if (sig.spread_warning) {
     const warn = document.createElement('div');
     warn.className = 'vela-ai-signal-warn';
-    warn.textContent = 'Spread risk oranı yüksek (>= %35)';
+    warn.textContent = L('Spread risk oranı yüksek (>= %35)', 'High spread risk ratio (>= 35%)');
     card.appendChild(warn);
   }
 
   if (sig.invalidation) {
     const inv = document.createElement('div');
     inv.className = 'vela-ai-signal-inv';
-    inv.textContent = `İptal: ${sig.invalidation}`;
+    inv.textContent = `${L('İptal', 'Invalidation')}: ${sig.invalidation}`;
     card.appendChild(inv);
   }
 
@@ -198,10 +198,16 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
         const count = activeTools.size;
         if (finished) {
           activeToolsGroup.classList.remove('is-running');
-          activeToolsSummary.textContent = `${count} araç adımı tamamlandı`;
+          activeToolsSummary.textContent = L(
+            `${count} araç adımı tamamlandı`,
+            `${count} tool step${count === 1 ? '' : 's'} completed`,
+          );
         } else {
           activeToolsGroup.classList.add('is-running');
-          activeToolsSummary.textContent = `Araçlar çalıştırılıyor (${count})...`;
+          activeToolsSummary.textContent = L(
+            `Araçlar çalıştırılıyor (${count})...`,
+            `Running tools (${count})...`,
+          );
         }
       };
 
@@ -221,7 +227,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
             meta.append(dot, label);
           } else {
             const label = document.createElement('span');
-            label.textContent = 'Sen';
+            label.textContent = L('Sen', 'You');
             meta.appendChild(label);
           }
           msgHandle.el.insertBefore(meta, msgHandle.content);
@@ -241,7 +247,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
         const typing = document.createElement('div');
         typing.className = 'nc-ai-typing';
         typing.innerHTML =
-          '<span class="nc-ai-typing-dots"><span></span><span></span><span></span></span><span class="nc-ai-typing-label">Düşünüyor...</span>';
+          `<span class="nc-ai-typing-dots"><span></span><span></span><span></span></span><span class="nc-ai-typing-label">${L('Düşünüyor...', 'Thinking...')}</span>`;
         msgHandle.content.appendChild(typing);
         activeTypingEl = typing;
       };
@@ -313,11 +319,11 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
       const historyHeader = document.createElement('div');
       historyHeader.className = 'nc-ai-history-head';
       const historyTitle = document.createElement('span');
-      historyTitle.textContent = 'Geçmiş Sohbetler';
+      historyTitle.textContent = L('Geçmiş Sohbetler', 'Chat History');
       const historyNewBtn = document.createElement('button');
       historyNewBtn.type = 'button';
       historyNewBtn.className = 'nc-ai-history-new-btn';
-      historyNewBtn.textContent = '+ Yeni sohbet';
+      historyNewBtn.textContent = L('+ Yeni sohbet', '+ New chat');
       historyHeader.append(historyTitle, historyNewBtn);
 
       const historyList = document.createElement('div');
@@ -377,11 +383,11 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
           recentCard.hidden = true;
           return;
         }
-        const cleanTitle = (latest.title || 'Sohbet').trim().replace(/\s+/g, ' ');
+        const cleanTitle = (latest.title || L('Sohbet', 'Chat')).trim().replace(/\s+/g, ' ');
         recentCard.replaceChildren();
         const k = document.createElement('span');
         k.className = 'nc-ai-recent-k';
-        k.textContent = 'Son sohbetiniz';
+        k.textContent = L('Son sohbetiniz', 'Recent chat');
         const v = document.createElement('span');
         v.className = 'nc-ai-recent-v';
         v.textContent = cleanTitle.length > 38 ? `${cleanTitle.slice(0, 38)}…` : cleanTitle;
@@ -405,7 +411,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
         if (sessions.length === 0) {
           const emptyList = document.createElement('div');
           emptyList.className = 'nc-ai-history-empty';
-          emptyList.textContent = 'Henüz kayıtlı sohbet yok.';
+          emptyList.textContent = L('Henüz kayıtlı sohbet yok.', 'No saved chats yet.');
           historyList.appendChild(emptyList);
           return;
         }
@@ -417,7 +423,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
           const openBtn = document.createElement('button');
           openBtn.type = 'button';
           openBtn.className = 'nc-ai-history-open';
-          const cleanTitle = (s.title || 'Sohbet').trim().replace(/\s+/g, ' ');
+          const cleanTitle = (s.title || L('Sohbet', 'Chat')).trim().replace(/\s+/g, ' ');
           openBtn.textContent = cleanTitle.length > 48 ? `${cleanTitle.slice(0, 48)}…` : cleanTitle;
           openBtn.addEventListener('click', () => {
             void loadSessionMessages(s.id);
@@ -427,7 +433,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
           const delBtn = document.createElement('button');
           delBtn.type = 'button';
           delBtn.className = 'nc-ai-history-del';
-          delBtn.title = 'Sohbeti sil';
+          delBtn.title = L('Sohbeti sil', 'Delete chat');
           delBtn.innerHTML =
             '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 4.5h9M6 4.5V3h4v1.5M5 4.5l.5 8h5l.5-8"/></svg>';
           delBtn.addEventListener('click', (ev) => {
@@ -444,7 +450,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
                   await refreshSessions();
                 }
               } catch {
-                ctx.toast('Sohbet silinemedi.', 'error');
+                ctx.toast(L('Sohbet silinemedi.', 'Failed to delete chat.'), 'error');
               }
             })();
           });
@@ -508,7 +514,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
           renderSessionOptions(sessionId);
           conversation.scrollToEnd();
         } catch {
-          ctx.toast('Sohbet geçmişi yüklenemedi.', 'error');
+          ctx.toast(L('Sohbet geçmişi yüklenemedi.', 'Failed to load chat history.'), 'error');
         }
       };
 
@@ -561,7 +567,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
 
       // Native @luxalgo/vela-ui AI Conversation
       const conversation: AiConversationHandle = createAiConversation({
-        label: 'NegisChart AI Asistan Sohbeti',
+        label: L('NegisChart AI Asistan Sohbeti', 'NegisChart AI Assistant Chat'),
         className: 'vela-ai-native-conversation',
         empty: emptyStateEl,
       });
@@ -597,6 +603,91 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
         }
       };
 
+      const sendMessageToAi = async (cleanText: string) => {
+        if (!cleanText) return;
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          ctx.toast(
+            L('AI WebSocket bağlantısı henüz hazır değil.', 'AI WebSocket connection is not ready yet.'),
+            'error',
+          );
+          throw new Error('AI WebSocket disconnected');
+        }
+
+        currentDeps?.onClaimRpcFocus?.();
+
+        const userMsg = createChatMessage('user', cleanText);
+        conversation.append(userMsg.el);
+
+        activeTools.clear();
+        activeToolsGroup = null;
+        activeToolsSummary = null;
+        activeToolsBody = null;
+        activeResponse = createAiResponse({ text: '', streaming: true, size: 'sm' });
+        activeMsg = createChatMessage('assistant', activeResponse.el);
+        attachTypingIndicator(activeMsg);
+        conversation.append(activeMsg.el);
+        conversation.scrollToEnd('smooth');
+        setStreamingState(true);
+
+        let chartContext: Record<string, unknown> | null = null;
+        const activeChart = currentChart ?? (() => {
+          try {
+            return ctx.chart;
+          } catch {
+            return null;
+          }
+        })();
+        if (currentDeps && activeChart) {
+          try {
+            const full = buildChartContext(
+              activeChart,
+              currentDeps.provider,
+              currentDeps.pineManager,
+            );
+            chartContext = {
+              symbol: full.symbol,
+              timeframe: full.timeframe,
+              replay: full.replay,
+              bid: full.bid,
+              ask: full.ask,
+              spread_points: full.spread_points,
+              spread_price: full.spread_price,
+              atr14: full.atr14,
+              lastBar: full.lastBar,
+              swings: full.swings,
+              recentBars: full.recentBars.slice(-40),
+              visibleRange: full.visibleRange,
+              loadedRange: full.loadedRange,
+              activeScripts: full.activeScripts,
+            };
+          } catch {
+            chartContext = null;
+          }
+        }
+
+        let screenshotDataUrl: string | null = null;
+        if (includeScreenshot && activeChart) {
+          try {
+            screenshotDataUrl = activeChart.renderer.screenshot();
+          } catch {
+            screenshotDataUrl = null;
+          }
+        }
+
+        ws.send(
+          JSON.stringify({
+            type: 'send',
+            session_id: sessionId,
+            message: cleanText,
+            model: selectedModel,
+            effort: modelEffortMap.get(selectedModel) ?? 'medium',
+            lang: getLang(),
+            context: chartContext,
+            screenshot_data_url: screenshotDataUrl,
+          }),
+        );
+      };
+
       const promptInput: AiPromptInputHandle = createAiPromptInput({
         placeholder: L(
           'İndikatör/strateji yazdır veya analiz + TP/SL iste...',
@@ -608,80 +699,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
           sendStop();
         },
         onSubmit: async ({ text }) => {
-          const cleanText = text.trim();
-          if (!cleanText) return;
-          if (!ws || ws.readyState !== WebSocket.OPEN) {
-            ctx.toast('AI WebSocket bağlantısı henüz hazır değil.', 'error');
-            throw new Error('AI WebSocket disconnected');
-          }
-
-          currentDeps?.onClaimRpcFocus?.();
-
-          const userMsg = createChatMessage('user', cleanText);
-          conversation.append(userMsg.el);
-
-          activeTools.clear();
-          activeToolsGroup = null;
-          activeToolsSummary = null;
-          activeToolsBody = null;
-          activeResponse = createAiResponse({ text: '', streaming: true, size: 'sm' });
-          activeMsg = createChatMessage('assistant', activeResponse.el);
-          attachTypingIndicator(activeMsg);
-          conversation.append(activeMsg.el);
-          conversation.scrollToEnd('smooth');
-          setStreamingState(true);
-
-          let chartContext: Record<string, unknown> | null = null;
-          const activeChart = currentChart ?? (() => {
-            try {
-              return ctx.chart;
-            } catch {
-              return null;
-            }
-          })();
-          if (currentDeps && activeChart) {
-            try {
-              const full = buildChartContext(
-                activeChart,
-                currentDeps.provider,
-                currentDeps.pineManager,
-              );
-              chartContext = {
-                symbol: full.symbol,
-                timeframe: full.timeframe,
-                bid: full.bid,
-                ask: full.ask,
-                spread_points: full.spread_points,
-                atr14: full.atr14,
-                visibleRange: full.visibleRange,
-                loadedRange: full.loadedRange,
-                activeScripts: full.activeScripts,
-              };
-            } catch {
-              chartContext = null;
-            }
-          }
-
-          let screenshotDataUrl: string | null = null;
-          if (includeScreenshot && activeChart) {
-            try {
-              screenshotDataUrl = activeChart.renderer.screenshot();
-            } catch {
-              screenshotDataUrl = null;
-            }
-          }
-
-          ws.send(
-            JSON.stringify({
-              type: 'send',
-              session_id: sessionId,
-              message: cleanText,
-              model: selectedModel,
-              effort: modelEffortMap.get(selectedModel) ?? 'medium',
-              context: chartContext,
-              screenshot_data_url: screenshotDataUrl,
-            }),
-          );
+          await sendMessageToAi(text.trim());
         },
       });
 
@@ -692,6 +710,235 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
         submitBtn.setAttribute('data-testid', 'ai-prompt-submit');
       }
 
+      // Native Continuous Auto-Watch Bar (Live & Bar Replay — zero hanging timers)
+      const watchBar = document.createElement('div');
+      watchBar.className = 'nc-ai-watch-bar';
+
+      const watchToggleBtn = document.createElement('button');
+      watchToggleBtn.type = 'button';
+      watchToggleBtn.className = 'nc-ai-watch-btn';
+      watchToggleBtn.setAttribute('data-testid', 'ai-autowatch-toggle');
+      watchToggleBtn.textContent = L('● Canlı/Replay Takip: KAPALI', '● Auto-Watch: OFF');
+
+      const watchModeSelect = document.createElement('select');
+      watchModeSelect.className = 'nc-ai-watch-select';
+      watchModeSelect.setAttribute('aria-label', L('Takip Sıklığı', 'Watch Frequency'));
+      const watchOptions: Array<{ value: string; label: string }> = [
+        { value: 'smart', label: L('Akıllı Tetik (0 Token)', 'Smart Trigger (0 Token)') },
+        { value: 'bar-5', label: L('Her 5 Mum', 'Every 5 Bars') },
+        { value: 'bar-10', label: L('Her 10 Mum', 'Every 10 Bars') },
+        { value: 'sec-30', label: L('Her 30 sn', 'Every 30s') },
+      ];
+      for (const optDef of watchOptions) {
+        const opt = document.createElement('option');
+        opt.value = optDef.value;
+        opt.textContent = optDef.label;
+        watchModeSelect.appendChild(opt);
+      }
+
+      watchBar.append(watchToggleBtn, watchModeSelect);
+
+      let autoWatchOn = false;
+      let watchBarCounter = 0;
+      let watchScannedBars = 0;
+      let watchCooldownBars = 0;
+      let watchLastBarTime = 0;
+      let watchTimer: number | null = null;
+      let unsubWatchReplayStep: (() => void) | null = null;
+      let unsubWatchBar: (() => void) | null = null;
+
+      const updateWatchLabel = () => {
+        if (!autoWatchOn) {
+          watchToggleBtn.textContent = L('● Canlı/Replay Takip: KAPALI', '● Auto-Watch: OFF');
+          return;
+        }
+        if (watchModeSelect.value === 'smart') {
+          watchToggleBtn.textContent = L(
+            `● Takip Aktif · ${watchScannedBars} mum (0 token)`,
+            `● Watching · ${watchScannedBars} bars (0 tokens)`,
+          );
+        } else {
+          watchToggleBtn.textContent = L('● Canlı/Replay Takip: AKTİF', '● Auto-Watch: ON');
+        }
+      };
+
+      /**
+       * Zero-token local market-structure trigger detector.
+       * Returns a trigger reason only when a meaningful breakout, displacement,
+       * or key-level touch occurs—avoiding LLM calls on quiet sideways bars.
+       */
+      const detectLocalSmartTrigger = (): string | null => {
+        if (!currentDeps) return null;
+        const ch = currentChart ?? (() => {
+          try {
+            return ctx.chart;
+          } catch {
+            return null;
+          }
+        })();
+        if (!ch) return null;
+        const snap = buildChartContext(ch, currentDeps.provider, currentDeps.pineManager);
+        const bars = snap.recentBars;
+        if (bars.length < 15) return null;
+
+        const curr = bars[bars.length - 1];
+        const prev = bars[bars.length - 2];
+        const atr = snap.atr14 && snap.atr14 > 0 ? snap.atr14 : Math.max(curr.high - curr.low, 1e-6);
+
+        // 1. Swing High / Swing Low Breakout (BOS / CHoCH)
+        const lastSwingHigh = snap.swings.highs[snap.swings.highs.length - 1];
+        if (lastSwingHigh && prev.close <= lastSwingHigh.price && curr.close > lastSwingHigh.price) {
+          return L(
+            `Swing High kırılımı (${lastSwingHigh.price.toFixed(5)})`,
+            `Swing High breakout (${lastSwingHigh.price.toFixed(5)})`,
+          );
+        }
+        const lastSwingLow = snap.swings.lows[snap.swings.lows.length - 1];
+        if (lastSwingLow && prev.close >= lastSwingLow.price && curr.close < lastSwingLow.price) {
+          return L(
+            `Swing Low kırılımı (${lastSwingLow.price.toFixed(5)})`,
+            `Swing Low breakdown (${lastSwingLow.price.toFixed(5)})`,
+          );
+        }
+
+        // 2. Strong Displacement / Impulse Candle (body >= 1.6 * ATR14)
+        const body = Math.abs(curr.close - curr.open);
+        if (body >= atr * 1.6) {
+          const dir = curr.close >= curr.open ? L('Yükseliş', 'Bullish') : L('Düşüş', 'Bearish');
+          return L(
+            `Güçlü ${dir} impuls mumu (${(body / atr).toFixed(1)}x ATR)`,
+            `Strong ${dir} displacement candle (${(body / atr).toFixed(1)}x ATR)`,
+          );
+        }
+
+        // 3. Key horizontal drawing level touch (within 0.35 * ATR14)
+        for (const d of snap.drawings) {
+          if (d.type === 'hline' && d.anchors[0]) {
+            const lvl = d.anchors[0].price;
+            if (Math.abs(curr.close - lvl) <= atr * 0.35 && Math.abs(prev.close - lvl) > atr * 0.35) {
+              return L(
+                `Önemli seviye teması (${d.label || lvl.toFixed(5)})`,
+                `Key level touch (${d.label || lvl.toFixed(5)})`,
+              );
+            }
+          }
+        }
+
+        return null;
+      };
+
+      const triggerAutoWatchTurn = (reason?: string) => {
+        if (!autoWatchOn || isStreaming || !ws || ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        const tag = reason ? `[AKILLI TETİK: ${reason}] ` : '[OTO-TAKİP] ';
+        const promptText = L(
+          `${tag}Güncel grafik/replay durumunu hemen analiz et. Geçerli yeni bir kurulum varsa grafiğe Entry/SL/TP çiz; yoksa mevcut durumu 2 kısa cümlede özetle.`,
+          `${tag}Analyze the current chart/replay snapshot immediately. If a valid setup exists, draw Entry/SL/TP on the chart; otherwise summarize in 2 short sentences.`,
+        );
+        void sendMessageToAi(promptText).catch(() => {
+          // Ignore transient disconnect
+        });
+      };
+
+      const handleWatchNewBar = () => {
+        if (!autoWatchOn) return;
+        const mode = watchModeSelect.value;
+        if (mode === 'smart') {
+          watchScannedBars += 1;
+          updateWatchLabel();
+          if (watchCooldownBars > 0) {
+            watchCooldownBars -= 1;
+            return;
+          }
+          const triggerReason = detectLocalSmartTrigger();
+          if (triggerReason) {
+            watchCooldownBars = 3;
+            triggerAutoWatchTurn(triggerReason);
+          }
+          return;
+        }
+
+        const everyN = Math.max(1, parseInt(mode.slice(4), 10) || 5);
+        watchBarCounter += 1;
+        if (watchBarCounter >= everyN) {
+          watchBarCounter = 0;
+          triggerAutoWatchTurn();
+        }
+      };
+
+      const stopAutoWatchListeners = () => {
+        if (watchTimer !== null) {
+          window.clearInterval(watchTimer);
+          watchTimer = null;
+        }
+        unsubWatchReplayStep?.();
+        unsubWatchReplayStep = null;
+        unsubWatchBar?.();
+        unsubWatchBar = null;
+      };
+
+      const bindAutoWatch = () => {
+        stopAutoWatchListeners();
+        if (!autoWatchOn) return;
+
+        const mode = watchModeSelect.value;
+        if (mode.startsWith('sec-')) {
+          const secs = Math.max(5, parseInt(mode.slice(4), 10) || 30);
+          watchTimer = window.setInterval(() => triggerAutoWatchTurn(), secs * 1000);
+          return;
+        }
+
+        const ch = currentChart ?? (() => {
+          try {
+            return ctx.chart;
+          } catch {
+            return null;
+          }
+        })();
+        if (!ch) return;
+
+        unsubWatchReplayStep = ch.on('replay:step', () => {
+          handleWatchNewBar();
+        });
+
+        unsubWatchBar = ch.on('bar', (bar) => {
+          if (ch.replay?.state.active) return; // replay:step handles replay mode
+          if (bar.time > watchLastBarTime) {
+            const hadPrev = watchLastBarTime > 0;
+            watchLastBarTime = bar.time;
+            if (hadPrev) {
+              handleWatchNewBar();
+            }
+          }
+        });
+      };
+
+      const setAutoWatch = (next: boolean) => {
+        autoWatchOn = next;
+        watchBarCounter = 0;
+        watchScannedBars = 0;
+        watchCooldownBars = 0;
+        watchToggleBtn.classList.toggle('is-active', next);
+        updateWatchLabel();
+        if (next) {
+          bindAutoWatch();
+          // In smart mode, wait silently for the first structural trigger (0 tokens until an event hits)
+          if (watchModeSelect.value !== 'smart') {
+            triggerAutoWatchTurn();
+          }
+        } else {
+          stopAutoWatchListeners();
+        }
+      };
+
+      watchToggleBtn.addEventListener('click', () => setAutoWatch(!autoWatchOn));
+      watchModeSelect.addEventListener('change', () => {
+        if (autoWatchOn) {
+          bindAutoWatch();
+        }
+      });
+
       const disclaimer = document.createElement('div');
       disclaimer.className = 'nc-ai-disclaimer';
       disclaimer.textContent = L(
@@ -699,8 +946,95 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
         'NegisChart AI can make mistakes. Verify important results before trading.',
       );
 
-      promptHost.append(promptInput.el, disclaimer);
-      body.append(tabBarWrap, signalsHost, historyView, conversation.el, promptHost);
+      // Antigravity Account Quota / Usage Strip
+      const usageStrip = document.createElement('div');
+      usageStrip.className = 'nc-ai-usage-strip';
+      usageStrip.setAttribute('data-testid', 'ai-usage-strip');
+
+      const usageItems = document.createElement('div');
+      usageItems.className = 'nc-ai-usage-items';
+      usageItems.textContent = L('Limitler yükleniyor...', 'Loading quota...');
+
+      const usageRefreshBtn = document.createElement('button');
+      usageRefreshBtn.type = 'button';
+      usageRefreshBtn.className = 'nc-ai-usage-refresh';
+      usageRefreshBtn.title = L('Antigravity limitlerini yenile', 'Refresh Antigravity quota');
+      usageRefreshBtn.textContent = '↻';
+
+      usageStrip.append(usageItems, usageRefreshBtn);
+
+      interface UsageBucket {
+        id?: string;
+        name?: string;
+        description?: string;
+        window?: string;
+        remaining_fraction?: number;
+        reset_time?: string;
+        disabled?: boolean;
+      }
+      interface UsageGroup {
+        name?: string;
+        description?: string;
+        buckets?: UsageBucket[];
+      }
+
+      const loadUsageQuota = async (force = false) => {
+        usageRefreshBtn.disabled = true;
+        try {
+          const resp = await fetch(`/api/ai/usage${force ? '?refresh=true' : ''}`);
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const data = (await resp.json()) as {
+            ok?: boolean;
+            groups?: UsageGroup[];
+            error?: string;
+          };
+          usageItems.replaceChildren();
+          const groups = Array.isArray(data.groups) ? data.groups : [];
+          if (!data.ok || groups.length === 0) {
+            usageItems.textContent = L('Kota bilgisi alınamadı', 'Quota unavailable');
+            return;
+          }
+
+          for (const grp of groups) {
+            const shortGrp = (grp.name ?? '')
+              .replace(/\s*Models\s*/i, '')
+              .replace(/Claude and GPT/i, 'Claude/GPT')
+              .trim();
+            for (const b of grp.buckets ?? []) {
+              if (b.disabled) continue;
+              const pct = Math.max(0, Math.min(100, Math.round((b.remaining_fraction ?? 0) * 100)));
+              const winTag = b.window === '5h' ? '5h' : b.window === 'weekly' ? L('Hafta', 'Wk') : (b.window ?? '');
+              const chip = document.createElement('div');
+              chip.className = 'nc-ai-usage-chip';
+              const resetStr = b.reset_time
+                ? new Date(b.reset_time).toLocaleString([], {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : '';
+              chip.title = `${grp.name ?? ''} — ${b.name ?? ''}: ${pct}%${resetStr ? ` (Reset: ${resetStr})` : ''}${b.description ? `\n${b.description}` : ''}`;
+
+              const toneClass = pct >= 50 ? 'is-ok' : pct >= 20 ? 'is-warn' : 'is-low';
+              chip.innerHTML = `<span class="nc-ai-usage-lbl">${shortGrp} ${winTag}</span><span class="nc-ai-usage-bar"><span class="nc-ai-usage-fill ${toneClass}" style="width:${pct}%"></span></span><span class="nc-ai-usage-pct ${toneClass}">${pct}%</span>`;
+              usageItems.appendChild(chip);
+            }
+          }
+        } catch {
+          usageItems.textContent = L('Kota alınamadı', 'Quota error');
+        } finally {
+          usageRefreshBtn.disabled = false;
+        }
+      };
+
+      usageRefreshBtn.addEventListener('click', () => {
+        void loadUsageQuota(true);
+      });
+      void loadUsageQuota(false);
+
+      promptHost.append(watchBar, promptInput.el, disclaimer);
+      body.append(tabBarWrap, usageStrip, signalsHost, historyView, conversation.el, promptHost);
 
       const startNewChat = () => {
         if (isStreaming) {
@@ -880,7 +1214,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
             if (stateLower === 'completed' || stateLower === 'done' || stateLower === 'success' || stateLower === 'succeeded') {
               tool.setState('completed');
             } else if (stateLower === 'error' || stateLower === 'failed') {
-              tool.setError('Araç hatası');
+              tool.setError(L('Araç hatası', 'Tool error'));
             }
             return;
           }
@@ -897,9 +1231,9 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
             }
             if (activeResponse) {
               if (frame.type === 'stopped' && !activeResponse.text.trim()) {
-                activeResponse.setText('[Yanıt durduruldu]');
+                activeResponse.setText(L('[Yanıt durduruldu]', '[Response stopped]'));
               } else if (frame.error && !activeResponse.text.trim()) {
-                activeResponse.setText(`Hata: ${frame.error}`);
+                activeResponse.setText(`${L('Hata', 'Error')}: ${frame.error}`);
               }
               activeResponse.setStreaming(false);
               activeResponse.flush();
@@ -919,14 +1253,16 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
 
           if (frame.type === 'error') {
             clearTypingIndicator();
+            const errPrefix = L('Hata', 'Error');
+            const unknownErr = L('Bilinmeyen hata', 'Unknown error');
             if (activeResponse) {
-              activeResponse.setText(`Hata: ${frame.error ?? 'Bilinmeyen hata'}`);
+              activeResponse.setText(`${errPrefix}: ${frame.error ?? unknownErr}`);
               activeResponse.setStreaming(false);
               activeResponse.flush();
             } else {
               const errMsg = createChatMessage(
                 'system',
-                `Hata: ${frame.error ?? 'Bilinmeyen hata'}`,
+                `${errPrefix}: ${frame.error ?? unknownErr}`,
               );
               conversation.append(errMsg.el);
             }
@@ -938,7 +1274,7 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
         };
 
         socket.onclose = () => {
-          connPill.textContent = 'Yeniden bağlanıyor...';
+          connPill.textContent = L('Yeniden bağlanıyor...', 'Reconnecting...');
           connPill.classList.remove('is-ok');
           if (isStreaming) {
             setStreamingState(false);
@@ -958,13 +1294,18 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
       return {
         onChart(nextChart) {
           currentChart = nextChart;
+          if (autoWatchOn) {
+            bindAutoWatch();
+          }
         },
         onOpen() {
           conversation.scrollToEnd();
           void loadAgyModels(true);
+          void loadUsageQuota(false);
         },
         destroy() {
           closed = true;
+          stopAutoWatchListeners();
           unsubSignals();
           if (wsReconnectTimer !== null) {
             window.clearTimeout(wsReconnectTimer);

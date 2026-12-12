@@ -35,6 +35,14 @@ export interface ChartContextTarget {
       readonly tooltip?: string;
     }>;
   };
+  readonly replay?: {
+    readonly state: {
+      readonly active: boolean;
+      readonly playing: boolean;
+      readonly cursorTime: number | null;
+      readonly remaining: number;
+    };
+  };
 }
 
 export interface Mt5ContextBar extends OHLCV {
@@ -73,6 +81,12 @@ export interface ChartContextSnapshot {
   provider: string;
   timeframe: string;
   offline: boolean;
+  replay: {
+    active: boolean;
+    playing: boolean;
+    cursorTime: number | null;
+    remaining: number;
+  } | null;
   visibleRange: { from: number; to: number } | null;
   loadedRange: {
     fromTime: number;
@@ -198,7 +212,16 @@ export function buildChartContext(
 ): ChartContextSnapshot {
   const symbol = (chart.market.symbol ?? '').replace(/^MT5:/i, '');
   const timeframe = chart.market.timeframe ?? '';
-  const bars = symbol && timeframe ? provider.getCachedBars(symbol, timeframe) : [];
+  const allBars = symbol && timeframe ? provider.getCachedBars(symbol, timeframe) : [];
+  const replayState = chart.replay?.state ?? null;
+  const replayCursor =
+    replayState && replayState.active && replayState.cursorTime !== null
+      ? replayState.cursorTime
+      : null;
+  const isReplaying = replayCursor !== null;
+  const bars = isReplaying
+    ? allBars.filter((b) => b.time <= replayCursor)
+    : allBars;
 
   let loadedRange: ChartContextSnapshot['loadedRange'] = null;
   if (bars.length > 0) {
@@ -251,19 +274,33 @@ export function buildChartContext(
   }));
 
   const tick = symbol ? provider.getLatestTick?.(symbol) ?? null : null;
+  const lastBar = bars.length > 0 ? { ...bars[bars.length - 1] } : null;
+  const spreadPrice = tick?.spread_price ?? 0;
+  const effectiveBid = isReplaying ? (lastBar?.close ?? null) : (tick?.bid ?? null);
+  const effectiveAsk = isReplaying
+    ? (lastBar ? lastBar.close + spreadPrice : null)
+    : (tick?.ask ?? null);
 
   return {
     symbol,
     provider: chart.market.provider ?? 'mt5',
     timeframe,
     offline: chart.market.offline,
+    replay: isReplaying && replayState
+      ? {
+          active: true,
+          playing: replayState.playing,
+          cursorTime: replayState.cursorTime,
+          remaining: replayState.remaining,
+        }
+      : null,
     visibleRange: chart.getVisibleRange(),
     loadedRange,
-    bid: tick?.bid ?? null,
-    ask: tick?.ask ?? null,
+    bid: effectiveBid,
+    ask: effectiveAsk,
     spread_points: tick?.spread_points ?? null,
     spread_price: tick?.spread_price ?? null,
-    lastBar: bars.length > 0 ? { ...bars[bars.length - 1] } : null,
+    lastBar,
     atr14: computeAtr14(bars),
     swings: detectSwings(bars),
     recentBars,

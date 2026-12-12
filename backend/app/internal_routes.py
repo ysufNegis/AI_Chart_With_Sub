@@ -180,25 +180,48 @@ async def publish_internal_signal(req: PublishSignalRequest) -> dict[str, Any]:
     spread_price = 0.0
     current_price: float | None = None
     atr14: float | None = None
+    used_replay_ctx = False
 
+    # If Bar Replay is active on the chart, validate against the current replay candle & ATR
+    # instead of today's live MT5 quote (prevents false ATR-proximity rejections in Replay).
     try:
-        tick = await asyncio.to_thread(mt5_client.get_latest_tick, clean_symbol)
-        spread_points = int(tick.get("spread_points") or 0)
-        spread_price = float(tick.get("spread_price") or 0.0)
-        norm_dir = req.direction.strip().upper()
-        if norm_dir == "LONG":
-            current_price = float(tick["ask"])
-        elif norm_dir == "SHORT":
-            current_price = float(tick["bid"])
-        else:
-            current_price = (float(tick["bid"]) + float(tick["ask"])) / 2.0
-
-        bars = await asyncio.to_thread(mt5_client.get_bars, clean_symbol, req.timeframe, 150)
-        atr14 = compute_atr14_from_bars(bars)
-    except MT5Error:
-        # Allow validation without live MT5 if terminal is temporarily unavailable,
-        # while still enforcing directional geometry.
+        ctx_res = await chart_bridge.request("get_chart_context", {}, timeout=2.0)
+        if ctx_res.get("ok") and isinstance(ctx_res.get("data"), dict):
+            ctx_data = ctx_res["data"]
+            replay_info = ctx_data.get("replay")
+            if isinstance(replay_info, dict) and replay_info.get("active"):
+                last_bar = ctx_data.get("lastBar")
+                if isinstance(last_bar, dict) and isinstance(last_bar.get("close"), (int, float)):
+                    current_price = float(last_bar["close"])
+                    used_replay_ctx = True
+                if isinstance(ctx_data.get("atr14"), (int, float)):
+                    atr14 = float(ctx_data["atr14"])
+                if isinstance(ctx_data.get("spread_price"), (int, float)):
+                    spread_price = float(ctx_data["spread_price"])
+                if isinstance(ctx_data.get("spread_points"), (int, float)):
+                    spread_points = int(ctx_data["spread_points"])
+    except Exception:
         pass
+
+    if not used_replay_ctx:
+        try:
+            tick = await asyncio.to_thread(mt5_client.get_latest_tick, clean_symbol)
+            spread_points = int(tick.get("spread_points") or 0)
+            spread_price = float(tick.get("spread_price") or 0.0)
+            norm_dir = req.direction.strip().upper()
+            if norm_dir == "LONG":
+                current_price = float(tick["ask"])
+            elif norm_dir == "SHORT":
+                current_price = float(tick["bid"])
+            else:
+                current_price = (float(tick["bid"]) + float(tick["ask"])) / 2.0
+
+            bars = await asyncio.to_thread(mt5_client.get_bars, clean_symbol, req.timeframe, 150)
+            atr14 = compute_atr14_from_bars(bars)
+        except MT5Error:
+            # Allow validation without live MT5 if terminal is temporarily unavailable,
+            # while still enforcing directional geometry.
+            pass
 
     check = validate_trade_signal(
         direction=req.direction,

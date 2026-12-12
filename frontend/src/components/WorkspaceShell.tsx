@@ -2,6 +2,10 @@ import { useEffect, useRef } from 'react';
 import type { VelaTheme } from '@luxalgo/vela';
 import { VelaWorkspace } from '@luxalgo/vela/workspace';
 import { registerAiSidePanel } from '../adapters/AiSidePanel';
+import {
+  mountChartTradingBridge,
+  type ChartTradingBridgeHandle,
+} from '../adapters/ChartTradingBridge';
 import { registerMt5VelaPlugins } from '../adapters/Mt5Indicators';
 import { registerPineEditorPanel } from '../adapters/PineEditorPanel';
 import {
@@ -9,10 +13,12 @@ import {
   registerReplayTopbarAction,
   type ReplayOverlayHandle,
 } from '../adapters/ReplayBarPlugin';
+import { registerTradingPanel } from '../adapters/TradingPanel';
 import { ActionDispatcher } from '../engine/ActionDispatcher';
 import { ChartRpcClient } from '../engine/ChartRpcClient';
 import { PineManager, createPineWorkerEngine } from '../engine/PineManager';
 import { tradeSignalStore } from '../engine/TradeSignalStore';
+import { tradingRouter } from '../engine/TradingRouter';
 import { getLang } from '../i18n';
 import {
   MT5_SUPPORTED_TIMEFRAMES,
@@ -57,10 +63,16 @@ export function WorkspaceShell({
     let dispatcherRef: ActionDispatcher | null = null;
     let rpcClientRef: ChartRpcClient | null = null;
     let replayOverlayRef: ReplayOverlayHandle | null = null;
+    let tradingBridgeRef: ChartTradingBridgeHandle | null = null;
 
     tradeSignalStore.bindProvider(provider);
     registerMt5VelaPlugins(provider);
     registerReplayTopbarAction();
+    registerTradingPanel({
+      engine: tradingRouter,
+      provider,
+      getBridge: () => tradingBridgeRef,
+    });
     registerPineEditorPanel({ pineManager, provider });
     registerAiSidePanel({
       provider,
@@ -95,6 +107,7 @@ export function WorkspaceShell({
     });
     workspaceRef = workspace;
     replayOverlayRef = mountReplayOverlay(workspace, el, provider);
+    tradingBridgeRef = mountChartTradingBridge(workspace, el, provider, tradingRouter);
 
     const dispatcher = new ActionDispatcher({
       getChart: () => workspaceRef?.chart ?? null,
@@ -218,6 +231,7 @@ export function WorkspaceShell({
       unsubViewport();
       rpcClient.disconnect();
       replayOverlayRef?.destroy();
+      tradingBridgeRef?.destroy();
       workspace.destroy();
     };
   }, [provider, pineManager]);

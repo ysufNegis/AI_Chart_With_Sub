@@ -22,6 +22,7 @@ from .agy_runner import (
     DEFAULT_MODEL,
     agy_runner,
     discover_agy_models,
+    get_agy_usage,
     pick_default_model,
 )
 from .config import settings
@@ -93,6 +94,12 @@ async def list_ai_models(refresh: bool = Query(default=False)) -> dict[str, Any]
         "default": pick_default_model(models),
         "models": models,
     }
+
+
+@router.get("/api/ai/usage")
+async def get_ai_usage(refresh: bool = Query(default=False)) -> dict[str, Any]:
+    """Return Antigravity (`agy usage --json`) account quota limits."""
+    return await asyncio.to_thread(get_agy_usage, refresh)
 
 
 @router.get("/api/ai/sessions")
@@ -171,6 +178,7 @@ async def ai_chat_websocket(websocket: WebSocket) -> None:
         user_text = str(frame.get("message") or "").strip()
         model = frame.get("model") or DEFAULT_MODEL
         effort = frame.get("effort")
+        lang = "en" if str(frame.get("lang") or "tr").lower().startswith("en") else "tr"
         context = frame.get("context")
         screenshot_data_url = frame.get("screenshot_data_url")
 
@@ -179,7 +187,7 @@ async def ai_chat_websocket(websocket: WebSocket) -> None:
                 {
                     "type": "error",
                     "session_id": session_id,
-                    "error": "Bos mesaj gonderilemez.",
+                    "error": "Message cannot be empty." if lang == "en" else "Boş mesaj gönderilemez.",
                 }
             )
             return
@@ -231,6 +239,7 @@ async def ai_chat_websocket(websocket: WebSocket) -> None:
                 user_text,
                 model=model,
                 effort=effort,
+                lang=lang,
                 agy_conversation_id=agy_conv_id,
                 context=context if isinstance(context, dict) else None,
                 screenshot_path=screenshot_path,

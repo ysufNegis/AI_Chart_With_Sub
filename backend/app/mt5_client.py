@@ -712,5 +712,385 @@ class MT5Client:
         bars, _ = self.get_latest_bars_and_tick(symbol, timeframe)
         return bars
 
+    # --- MT5 Broker Account & Order Execution (requires explicit confirmation) ---
+
+    def _resolve_filling_mode_unlocked(self, info: Any) -> int:
+        """Select a broker-supported MT5 order filling mode for the symbol."""
+        filling_mask = int(getattr(info, "filling_mode", 0))
+        if filling_mask & 2:  # SYMBOL_FILLING_IOC
+            return mt5.ORDER_FILLING_IOC
+        if filling_mask & 1:  # SYMBOL_FILLING_FOK
+            return mt5.ORDER_FILLING_FOK
+        return mt5.ORDER_FILLING_RETURN
+
+    def _normalize_volume_unlocked(self, info: Any, volume: float) -> float:
+        vol_min = float(getattr(info, "volume_min", 0.01) or 0.01)
+        vol_max = float(getattr(info, "volume_max", 100.0) or 100.0)
+        vol_step = float(getattr(info, "volume_step", 0.01) or 0.01)
+        clamped = max(vol_min, min(vol_max, float(volume)))
+        steps = round((clamped - vol_min) / vol_step) if vol_step > 0 else 0
+        normalized = vol_min + steps * vol_step
+        return round(max(vol_min, min(vol_max, normalized)), 8)
+
+    def get_account_info(self) -> dict[str, Any]:
+        """Return connected MT5 broker account details and trade mode (DEMO/CONTEST/REAL)."""
+        with self._lock:
+            self._ensure_connected_unlocked()
+            acct = mt5.account_info()
+            if acct is None:
+                raise MT5ConnectionError(f"Failed to read MT5 account info: {mt5.last_error()}")
+            mode_num = int(getattr(acct, "trade_mode", 0))
+            mode_map = {
+                getattr(mt5, "ACCOUNT_TRADE_MODE_DEMO", 0): "DEMO",
+                getattr(mt5, "ACCOUNT_TRADE_MODE_CONTEST", 1): "CONTEST",
+                getattr(mt5, "ACCOUNT_TRADE_MODE_REAL", 2): "REAL",
+            }
+            trade_mode = mode_map.get(mode_num, "DEMO")
+            return {
+                "login": int(acct.login),
+                "server": str(acct.server),
+                "company": str(acct.company),
+                "currency": str(acct.currency),
+                "trade_mode": trade_mode,
+                "leverage": int(acct.leverage),
+                "balance": float(acct.balance),
+                "equity": float(acct.equity),
+                "profit": float(acct.profit),
+                "margin": float(acct.margin),
+                "margin_free": float(acct.margin_free),
+                "trade_allowed": bool(acct.trade_allowed),
+            }
+
+    def get_open_positions(self, symbol: str | None = None) -> list[dict[str, Any]]:
+        """Return open MT5 positions (optionally filtered by symbol)."""
+        with self._lock:
+            self._ensure_connected_unlocked()
+            tz_offset = self._get_tz_offset_seconds_unlocked(symbol)
+            raw = mt5.positions_get(symbol=symbol.strip()) if symbol and symbol.strip() else mt5.positions_get()
+            if raw is None:
+                return []
+            out: list[dict[str, Any]] = []
+            for pos in raw:
+                side = "buy" if int(pos.type) == mt5.POSITION_TYPE_BUY else "sell"
+                out.append(
+                    {
+                        "id": str(pos.ticket),
+                        "ticket": int(pos.ticket),
+                        "symbol": str(pos.symbol),
+                        "side": side,
+                        "qty": float(pos.volume),
+                        "entryPrice": float(pos.price_open),
+                        "currentPrice": float(pos.price_current),
+                        "entryTime": (int(pos.time) - tz_offset) * 1000,
+                        "sl": float(pos.sl) if float(pos.sl) > 0 else None,
+                        "tp": float(pos.tp) if float(pos.tp) > 0 else None,
+                        "unrealizedPnl": float(pos.profit) + float(getattr(pos, "swap", 0.0)),
+                        "commission": 0.0,
+                        "comment": str(getattr(pos, "comment", "")),
+                    }
+                )
+            return out
+
+    def get_pending_orders(self, symbol: str | None = None) -> list[dict[str, Any]]:
+        """Return active pending MT5 limit/stop orders."""
+        with self._lock:
+            self._ensure_connected_unlocked()
+            tz_offset = self._get_tz_offset_seconds_unlocked(symbol)
+            raw = mt5.orders_get(symbol=symbol.strip()) if symbol and symbol.strip() else mt5.orders_get()
+            if raw is None:
+                return []
+            out: list[dict[str, Any]] = []
+            for ord_row in raw:
+                otype = int(ord_row.type)
+                if otype == mt5.ORDER_TYPE_BUY_LIMIT:
+                    side, kind = "buy", "limit"
+                elif otype == mt5.ORDER_TYPE_SELL_LIMIT:
+                    side, kind = "sell", "limit"
+                elif otype == mt5.ORDER_TYPE_BUY_STOP:
+                    side, kind = "buy", "stop"
+                elif otype == mt5.ORDER_TYPE_SELL_STOP:
+                    side, kind = "sell", "stop"
+                else:
+                    continue
+                out.append(
+                    {
+                        "id": str(ord_row.ticket),
+                        "ticket": int(ord_row.ticket),
+                        "symbol": str(ord_row.symbol),
+                        "side": side,
+                        "type": kind,
+                        "qty": float(ord_row.volume_current),
+                        "price": float(ord_row.price_open),
+                        "sl": float(ord_row.sl) if float(ord_row.sl) > 0 else None,
+                        "tp": float(ord_row.tp) if float(ord_row.tp) > 0 else None,
+                        "createdAt": (int(ord_row.time_setup) - tz_offset) * 1000,
+                        "comment": str(getattr(ord_row, "comment", "")),
+                    }
+                )
+            return out
+
+    def get_deal_history(self, days: int = 14) -> list[dict[str, Any]]:
+        """Return recent closed exit deals from MT5 account history."""
+        with self._lock:
+            self._ensure_connected_unlocked()
+            tz_offset = self._get_tz_offset_seconds_unlocked()
+            now_broker = int(time.time()) + tz_offset
+            dt_from = datetime.fromtimestamp(now_broker - max(1, days) * 86_400, tz=timezone.utc)
+            dt_to = datetime.fromtimestamp(now_broker + 3600, tz=timezone.utc)
+            raw = mt5.history_deals_get(dt_from, dt_to)
+            if raw is None:
+                return []
+            entry_out = getattr(mt5, "DEAL_ENTRY_OUT", 1)
+            entry_inout = getattr(mt5, "DEAL_ENTRY_INOUT", 2)
+            out: list[dict[str, Any]] = []
+            for d in raw:
+                if int(getattr(d, "entry", -1)) not in (entry_out, entry_inout):
+                    continue
+                if not getattr(d, "symbol", ""):
+                    continue
+                # Exit deal type is opposite of original position side
+                side = "sell" if int(d.type) == mt5.DEAL_TYPE_BUY else "buy"
+                pnl = float(d.profit) + float(getattr(d, "commission", 0.0)) + float(getattr(d, "swap", 0.0))
+                out.append(
+                    {
+                        "id": str(d.ticket),
+                        "symbol": str(d.symbol),
+                        "side": side,
+                        "qty": float(d.volume),
+                        "entryPrice": float(d.price),
+                        "exitPrice": float(d.price),
+                        "entryTime": (int(d.time) - tz_offset) * 1000,
+                        "exitTime": (int(d.time) - tz_offset) * 1000,
+                        "pnl": pnl,
+                        "pips": 0.0,
+                        "exitReason": "manual",
+                        "commission": abs(float(getattr(d, "commission", 0.0))),
+                    }
+                )
+            return out[-100:]
+
+    def place_order(
+        self,
+        symbol: str,
+        side: str,
+        order_type: str,
+        volume: float,
+        price: float | None = None,
+        sl: float | None = None,
+        tp: float | None = None,
+        comment: str = "NegisChart",
+    ) -> dict[str, Any]:
+        """Submit a Market, Limit, or Stop order to the connected MT5 terminal."""
+        clean_side = side.strip().lower()
+        clean_type = order_type.strip().lower()
+        if clean_side not in ("buy", "sell"):
+            raise MT5Error(f"Invalid side: {side!r}")
+        if clean_type not in ("market", "limit", "stop"):
+            raise MT5Error(f"Invalid order_type: {order_type!r}")
+
+        with self._lock:
+            self._ensure_connected_unlocked()
+            info = self._select_symbol_unlocked(symbol)
+            tick = mt5.symbol_info_tick(info.name)
+            if tick is None:
+                raise MT5Error(f"No live quote available for {info.name}")
+
+            digits = int(info.digits)
+            norm_vol = self._normalize_volume_unlocked(info, volume)
+            filling = self._resolve_filling_mode_unlocked(info)
+
+            if clean_type == "market":
+                action = mt5.TRADE_ACTION_DEAL
+                mt5_type = mt5.ORDER_TYPE_BUY if clean_side == "buy" else mt5.ORDER_TYPE_SELL
+                exec_price = float(tick.ask) if clean_side == "buy" else float(tick.bid)
+            else:
+                if price is None or price <= 0:
+                    raise MT5Error("Pending limit/stop order requires a positive price")
+                action = mt5.TRADE_ACTION_PENDING
+                exec_price = round(float(price), digits)
+                if clean_type == "limit":
+                    mt5_type = (
+                        mt5.ORDER_TYPE_BUY_LIMIT if clean_side == "buy" else mt5.ORDER_TYPE_SELL_LIMIT
+                    )
+                else:
+                    mt5_type = (
+                        mt5.ORDER_TYPE_BUY_STOP if clean_side == "buy" else mt5.ORDER_TYPE_SELL_STOP
+                    )
+
+            req: dict[str, Any] = {
+                "action": action,
+                "symbol": info.name,
+                "volume": norm_vol,
+                "type": mt5_type,
+                "price": exec_price,
+                "deviation": 30,
+                "magic": 202612,
+                "comment": comment[:31],
+                "type_time": mt5.ORDER_TIME_GTC,
+                "type_filling": filling,
+            }
+            if sl is not None and sl > 0:
+                req["sl"] = round(float(sl), digits)
+            if tp is not None and tp > 0:
+                req["tp"] = round(float(tp), digits)
+
+            result = mt5.order_send(req)
+            if result is None:
+                raise MT5Error(f"MT5 order_send failed: {mt5.last_error()}")
+            if result.retcode not in (mt5.TRADE_RETCODE_DONE, mt5.TRADE_RETCODE_PLACED):
+                raise MT5Error(
+                    f"MT5 rejected order (retcode={result.retcode}): {result.comment}"
+                )
+            return {
+                "ok": True,
+                "retcode": int(result.retcode),
+                "order": int(result.order),
+                "deal": int(result.deal),
+                "price": float(result.price) if float(result.price) > 0 else exec_price,
+                "volume": float(result.volume) if float(result.volume) > 0 else norm_vol,
+                "comment": str(result.comment),
+            }
+
+    def modify_position_sltp(
+        self,
+        ticket: int,
+        sl: float | None = None,
+        tp: float | None = None,
+        clear_sl: bool = False,
+        clear_tp: bool = False,
+    ) -> dict[str, Any]:
+        """Modify Stop Loss and/or Take Profit on an open MT5 position."""
+        with self._lock:
+            self._ensure_connected_unlocked()
+            positions = mt5.positions_get(ticket=int(ticket))
+            if not positions:
+                raise MT5Error(f"Position ticket {ticket} not found")
+            pos = positions[0]
+            info = self._select_symbol_unlocked(pos.symbol)
+            digits = int(info.digits)
+
+            new_sl = 0.0 if clear_sl else (round(float(sl), digits) if sl is not None and sl > 0 else float(pos.sl))
+            new_tp = 0.0 if clear_tp else (round(float(tp), digits) if tp is not None and tp > 0 else float(pos.tp))
+
+            req = {
+                "action": mt5.TRADE_ACTION_SLTP,
+                "symbol": pos.symbol,
+                "position": int(pos.ticket),
+                "sl": new_sl,
+                "tp": new_tp,
+            }
+            result = mt5.order_send(req)
+            if result is None:
+                raise MT5Error(f"MT5 modify position failed: {mt5.last_error()}")
+            if result.retcode != mt5.TRADE_RETCODE_DONE:
+                raise MT5Error(
+                    f"MT5 rejected SL/TP modify (retcode={result.retcode}): {result.comment}"
+                )
+            return {"ok": True, "ticket": int(pos.ticket), "sl": new_sl, "tp": new_tp}
+
+    def close_position_by_ticket(self, ticket: int) -> dict[str, Any]:
+        """Close an open MT5 position by ticket at current market price."""
+        with self._lock:
+            self._ensure_connected_unlocked()
+            positions = mt5.positions_get(ticket=int(ticket))
+            if not positions:
+                raise MT5Error(f"Position ticket {ticket} not found")
+            pos = positions[0]
+            info = self._select_symbol_unlocked(pos.symbol)
+            tick = mt5.symbol_info_tick(pos.symbol)
+            if tick is None:
+                raise MT5Error(f"No live quote for {pos.symbol}")
+
+            is_buy = int(pos.type) == mt5.POSITION_TYPE_BUY
+            close_type = mt5.ORDER_TYPE_SELL if is_buy else mt5.ORDER_TYPE_BUY
+            close_price = float(tick.bid) if is_buy else float(tick.ask)
+            filling = self._resolve_filling_mode_unlocked(info)
+
+            req = {
+                "action": mt5.TRADE_ACTION_DEAL,
+                "symbol": pos.symbol,
+                "volume": float(pos.volume),
+                "type": close_type,
+                "position": int(pos.ticket),
+                "price": close_price,
+                "deviation": 30,
+                "magic": 202612,
+                "comment": "NegisChart Close",
+                "type_time": mt5.ORDER_TIME_GTC,
+                "type_filling": filling,
+            }
+            result = mt5.order_send(req)
+            if result is None:
+                raise MT5Error(f"MT5 close position failed: {mt5.last_error()}")
+            if result.retcode != mt5.TRADE_RETCODE_DONE:
+                raise MT5Error(
+                    f"MT5 rejected close (retcode={result.retcode}): {result.comment}"
+                )
+            return {
+                "ok": True,
+                "ticket": int(pos.ticket),
+                "price": float(result.price) if float(result.price) > 0 else close_price,
+                "deal": int(result.deal),
+            }
+
+    def modify_pending_order(
+        self,
+        ticket: int,
+        price: float | None = None,
+        sl: float | None = None,
+        tp: float | None = None,
+        clear_sl: bool = False,
+        clear_tp: bool = False,
+    ) -> dict[str, Any]:
+        """Modify entry price, SL, or TP on a pending MT5 order."""
+        with self._lock:
+            self._ensure_connected_unlocked()
+            orders = mt5.orders_get(ticket=int(ticket))
+            if not orders:
+                raise MT5Error(f"Pending order ticket {ticket} not found")
+            ord_row = orders[0]
+            info = self._select_symbol_unlocked(ord_row.symbol)
+            digits = int(info.digits)
+
+            new_price = round(float(price), digits) if price is not None and price > 0 else float(ord_row.price_open)
+            new_sl = 0.0 if clear_sl else (round(float(sl), digits) if sl is not None and sl > 0 else float(ord_row.sl))
+            new_tp = 0.0 if clear_tp else (round(float(tp), digits) if tp is not None and tp > 0 else float(ord_row.tp))
+
+            req = {
+                "action": mt5.TRADE_ACTION_MODIFY,
+                "order": int(ord_row.ticket),
+                "symbol": ord_row.symbol,
+                "price": new_price,
+                "sl": new_sl,
+                "tp": new_tp,
+                "type_time": int(ord_row.type_time),
+                "expiration": int(getattr(ord_row, "time_expiration", 0)),
+            }
+            result = mt5.order_send(req)
+            if result is None:
+                raise MT5Error(f"MT5 modify order failed: {mt5.last_error()}")
+            if result.retcode != mt5.TRADE_RETCODE_DONE:
+                raise MT5Error(
+                    f"MT5 rejected order modify (retcode={result.retcode}): {result.comment}"
+                )
+            return {"ok": True, "ticket": int(ord_row.ticket), "price": new_price, "sl": new_sl, "tp": new_tp}
+
+    def cancel_pending_order(self, ticket: int) -> dict[str, Any]:
+        """Cancel a pending MT5 order by ticket."""
+        with self._lock:
+            self._ensure_connected_unlocked()
+            req = {
+                "action": mt5.TRADE_ACTION_REMOVE,
+                "order": int(ticket),
+            }
+            result = mt5.order_send(req)
+            if result is None:
+                raise MT5Error(f"MT5 cancel order failed: {mt5.last_error()}")
+            if result.retcode != mt5.TRADE_RETCODE_DONE:
+                raise MT5Error(
+                    f"MT5 rejected order cancel (retcode={result.retcode}): {result.comment}"
+                )
+            return {"ok": True, "ticket": int(ticket)}
+
 
 mt5_client = MT5Client()

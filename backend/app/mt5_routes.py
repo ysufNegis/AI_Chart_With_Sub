@@ -7,6 +7,7 @@ import time
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
 
 from .config import settings
 from .mt5_client import (
@@ -147,6 +148,7 @@ async def get_mt5_bars(
         "ask": tick["ask"],
         "spread_points": tick["spread_points"],
         "spread_price": tick["spread_price"],
+        "digits": tick["digits"],
     }
 
 
@@ -318,6 +320,169 @@ async def _stream_tick_bars(
                 await websocket.send_json({"type": "pong"})
         except asyncio.TimeoutError:
             continue
+
+
+class Mt5PlaceOrderRequest(BaseModel):
+    symbol: str = Field(..., min_length=1)
+    side: str = Field(..., pattern="^(buy|sell|BUY|SELL)$")
+    order_type: str = Field(default="market", pattern="^(market|limit|stop|MARKET|LIMIT|STOP)$")
+    volume: float = Field(..., gt=0)
+    price: float | None = Field(default=None, gt=0)
+    sl: float | None = Field(default=None, gt=0)
+    tp: float | None = Field(default=None, gt=0)
+    comment: str = Field(default="NegisChart")
+    confirm_live: bool = Field(default=False)
+
+
+class Mt5ModifyPositionRequest(BaseModel):
+    ticket: int = Field(..., gt=0)
+    sl: float | None = None
+    tp: float | None = None
+    clear_sl: bool = False
+    clear_tp: bool = False
+    confirm_live: bool = False
+
+
+class Mt5ClosePositionRequest(BaseModel):
+    ticket: int = Field(..., gt=0)
+    confirm_live: bool = False
+
+
+class Mt5ModifyOrderRequest(BaseModel):
+    ticket: int = Field(..., gt=0)
+    price: float | None = None
+    sl: float | None = None
+    tp: float | None = None
+    clear_sl: bool = False
+    clear_tp: bool = False
+    confirm_live: bool = False
+
+
+class Mt5CancelOrderRequest(BaseModel):
+    ticket: int = Field(..., gt=0)
+    confirm_live: bool = False
+
+
+def _require_confirmation(confirm_live: bool) -> None:
+    if not confirm_live:
+        raise HTTPException(
+            status_code=400,
+            detail="Explicit user confirmation (confirm_live=true) is required for MT5 order actions.",
+        )
+
+
+@router.get("/api/mt5/account")
+async def get_mt5_account() -> dict[str, Any]:
+    """Return connected MT5 account details (login, server, trade_mode, balance, equity)."""
+    try:
+        return await asyncio.to_thread(mt5_client.get_account_info)
+    except MT5Error as exc:
+        _raise_http_for_mt5_error(exc)
+
+
+@router.get("/api/mt5/positions")
+async def get_mt5_positions(symbol: str | None = Query(default=None)) -> dict[str, Any]:
+    """Return open MT5 positions."""
+    try:
+        items = await asyncio.to_thread(mt5_client.get_open_positions, symbol)
+    except MT5Error as exc:
+        _raise_http_for_mt5_error(exc)
+    return {"positions": items, "count": len(items)}
+
+
+@router.get("/api/mt5/orders")
+async def get_mt5_orders(symbol: str | None = Query(default=None)) -> dict[str, Any]:
+    """Return active pending MT5 limit/stop orders."""
+    try:
+        items = await asyncio.to_thread(mt5_client.get_pending_orders, symbol)
+    except MT5Error as exc:
+        _raise_http_for_mt5_error(exc)
+    return {"orders": items, "count": len(items)}
+
+
+@router.get("/api/mt5/history")
+async def get_mt5_history(days: int = Query(default=14, ge=1, le=90)) -> dict[str, Any]:
+    """Return recent closed exit deals from MT5 account history."""
+    try:
+        items = await asyncio.to_thread(mt5_client.get_deal_history, days)
+    except MT5Error as exc:
+        _raise_http_for_mt5_error(exc)
+    return {"history": items, "count": len(items)}
+
+
+@router.post("/api/mt5/order")
+async def post_mt5_order(body: Mt5PlaceOrderRequest) -> dict[str, Any]:
+    """Place a Market, Limit, or Stop order on the connected MT5 broker account."""
+    _require_confirmation(body.confirm_live)
+    try:
+        return await asyncio.to_thread(
+            mt5_client.place_order,
+            symbol=body.symbol,
+            side=body.side,
+            order_type=body.order_type,
+            volume=body.volume,
+            price=body.price,
+            sl=body.sl,
+            tp=body.tp,
+            comment=body.comment,
+        )
+    except MT5Error as exc:
+        _raise_http_for_mt5_error(exc)
+
+
+@router.post("/api/mt5/position/modify")
+async def post_mt5_modify_position(body: Mt5ModifyPositionRequest) -> dict[str, Any]:
+    """Modify SL/TP on an open MT5 position."""
+    _require_confirmation(body.confirm_live)
+    try:
+        return await asyncio.to_thread(
+            mt5_client.modify_position_sltp,
+            ticket=body.ticket,
+            sl=body.sl,
+            tp=body.tp,
+            clear_sl=body.clear_sl,
+            clear_tp=body.clear_tp,
+        )
+    except MT5Error as exc:
+        _raise_http_for_mt5_error(exc)
+
+
+@router.post("/api/mt5/position/close")
+async def post_mt5_close_position(body: Mt5ClosePositionRequest) -> dict[str, Any]:
+    """Close an open MT5 position by ticket."""
+    _require_confirmation(body.confirm_live)
+    try:
+        return await asyncio.to_thread(mt5_client.close_position_by_ticket, body.ticket)
+    except MT5Error as exc:
+        _raise_http_for_mt5_error(exc)
+
+
+@router.post("/api/mt5/order/modify")
+async def post_mt5_modify_order(body: Mt5ModifyOrderRequest) -> dict[str, Any]:
+    """Modify price/SL/TP on a pending MT5 limit/stop order."""
+    _require_confirmation(body.confirm_live)
+    try:
+        return await asyncio.to_thread(
+            mt5_client.modify_pending_order,
+            ticket=body.ticket,
+            price=body.price,
+            sl=body.sl,
+            tp=body.tp,
+            clear_sl=body.clear_sl,
+            clear_tp=body.clear_tp,
+        )
+    except MT5Error as exc:
+        _raise_http_for_mt5_error(exc)
+
+
+@router.post("/api/mt5/order/cancel")
+async def post_mt5_cancel_order(body: Mt5CancelOrderRequest) -> dict[str, Any]:
+    """Cancel a pending MT5 order by ticket."""
+    _require_confirmation(body.confirm_live)
+    try:
+        return await asyncio.to_thread(mt5_client.cancel_pending_order, body.ticket)
+    except MT5Error as exc:
+        _raise_http_for_mt5_error(exc)
 
 
 @router.websocket("/ws/mt5/stream")

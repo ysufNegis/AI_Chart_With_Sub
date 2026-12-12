@@ -42,6 +42,41 @@ AVAILABLE_MODELS: list[dict[str, str]] = [
 
 _TIER_SUFFIXES = ("-none", "-low", "-medium", "-high", "-xhigh", "-max")
 _cached_models: tuple[float, list[dict[str, str]]] | None = None
+_cached_usage: tuple[float, dict[str, Any]] | None = None
+
+
+def get_agy_usage(force_refresh: bool = False) -> dict[str, Any]:
+    """Query `agy usage --json` (cached 30s) and return normalized quota groups."""
+    global _cached_usage
+    now = time.monotonic()
+    if not force_refresh and _cached_usage is not None and (now - _cached_usage[0]) < 30.0:
+        return _cached_usage[1]
+
+    try:
+        agy_exe = resolve_agy_executable()
+        proc = subprocess.run(
+            [agy_exe, "usage", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            payload = json.loads(proc.stdout)
+            cmd_data = payload.get("command", {}).get("data", {})
+            groups = cmd_data.get("groups", [])
+            result = {
+                "ok": True,
+                "description": cmd_data.get("description", ""),
+                "groups": groups,
+                "fetched_at": int(time.time() * 1000),
+            }
+            _cached_usage = (now, result)
+            return result
+        err_msg = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        return {"ok": False, "error": err_msg[:200], "groups": []}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc), "groups": []}
 
 
 def discover_agy_models(force_refresh: bool = False) -> list[dict[str, str]]:
@@ -137,6 +172,7 @@ def build_prompt(
     user_message: str,
     *,
     is_first_turn: bool,
+    lang: str = "tr",
     context: dict[str, Any] | None = None,
     screenshot_path: Path | None = None,
 ) -> str:
@@ -146,8 +182,19 @@ def build_prompt(
         parts.append(load_system_prompt())
     else:
         parts.append(
-            "[KURAL] read_file, write_file, edit_file veya run_command kullanma; "
-            "grafik/MT5 islemleri icin dogrudan vela-chart MCP araclarini call_mcp_tool ile cagir."
+            "[RULE] NEVER call schedule, manage_task, read_file, write_file, edit_file, run_command, or subagents. "
+            "Use [GUNCEL GRAFIK BAGLAMI] directly without redundant context/symbol fetches; "
+            "call chart MCP tools directly via call_mcp_tool in 1 step."
+            if lang == "en"
+            else "[KURAL] ASLA schedule, manage_task, read_file, write_file, edit_file, run_command veya alt ajan cagirma. "
+            "[GUNCEL GRAFIK BAGLAMI] zaten verildigi icin gereksiz tekrar okuma yapma; "
+            "gerekli grafik MCP aracini tek seferde call_mcp_tool ile cagir."
+        )
+
+    if lang == "en":
+        parts.append(
+            "[LANGUAGE INSTRUCTION] The user's active UI language is English. "
+            "Respond strictly in English (overriding any Turkish-only response language rule)."
         )
 
     if context:
@@ -198,6 +245,8 @@ def build_agy_command(
         [
             "--disable-slash-commands",
             "--dangerously-skip-permissions",
+            "--print-timeout",
+            "90s",
             "-p",
             prompt,
         ]
@@ -257,6 +306,7 @@ class AgyRunner:
         *,
         model: str | None = None,
         effort: str | None = None,
+        lang: str = "tr",
         agy_conversation_id: str | None = None,
         context: dict[str, Any] | None = None,
         screenshot_path: Path | None = None,
@@ -273,6 +323,7 @@ class AgyRunner:
         prompt = build_prompt(
             user_message,
             is_first_turn=not bool(agy_conversation_id),
+            lang=lang,
             context=context,
             screenshot_path=screenshot_path,
         )

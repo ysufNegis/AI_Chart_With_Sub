@@ -105,6 +105,7 @@ interface BackendBarsResponse {
   ask?: number;
   spread_points?: number;
   spread_price?: number;
+  digits?: number;
 }
 
 interface WsStreamMessage {
@@ -402,15 +403,20 @@ export class Mt5Provider implements DataProvider {
       }
     }
 
-    if (typeof payload.bid === 'number' && typeof payload.ask === 'number') {
+    if (
+      typeof payload.bid === 'number' &&
+      typeof payload.ask === 'number' &&
+      payload.bid > 0 &&
+      payload.ask > 0
+    ) {
       const existing = this.getLatestTick(clean);
       this.emitTick(clean, {
         symbol: clean,
         bid: payload.bid,
-        ask: payload.ask,
+        ask: Math.max(payload.ask, payload.bid),
         spread_points: payload.spread_points ?? existing?.spread_points ?? 0,
         spread_price: payload.spread_price ?? Math.max(0, payload.ask - payload.bid),
-        digits: existing?.digits ?? 5,
+        digits: payload.digits ?? existing?.digits ?? 5,
         time_ms: Date.now(),
       });
     }

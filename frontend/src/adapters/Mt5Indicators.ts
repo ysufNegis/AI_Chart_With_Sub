@@ -14,6 +14,7 @@ import {
   type Mt5Provider,
   type Mt5Tick,
 } from '../providers/Mt5Provider';
+import { isReplayModeActive } from './ReplayBarPlugin';
 
 let registeredProvider: Mt5Provider | null = null;
 let pluginsRegistered = false;
@@ -99,34 +100,55 @@ export function registerMt5VelaPlugins(provider: Mt5Provider): void {
       let unsubTick: (() => void) | null = null;
       let lastKey = '';
 
-      const emitTick = (tick: Mt5Tick) => {
+      const emitLines = (bid: number, ask: number, digits: number) => {
         if (!indCtx) return;
-        const digits = Math.max(0, Math.min(8, tick.digits ?? 5));
-        const key = `${tick.bid}|${tick.ask}|${digits}`;
+        if (!Number.isFinite(bid) || bid <= 0 || !Number.isFinite(ask) || ask <= 0) {
+          return;
+        }
+        const safeAsk = Math.max(ask, bid);
+        const d = Math.max(0, Math.min(8, digits));
+        const key = `${bid.toFixed(d)}|${safeAsk.toFixed(d)}|${d}`;
         if (key === lastKey) return;
         lastKey = key;
         indCtx.emit({
           priceLines: [
             {
-              id: 'mt5-bid-line',
-              paneId: 'price',
-              price: tick.bid,
-              color: '#22c55e',
-              lineStyle: 'dashed',
-              width: 1,
-              title: `Bid ${tick.bid.toFixed(digits)}`,
-            },
-            {
               id: 'mt5-ask-line',
               paneId: 'price',
-              price: tick.ask,
-              color: '#ef4444',
+              price: safeAsk,
+              color: '#089981',
               lineStyle: 'dashed',
               width: 1,
-              title: `Ask ${tick.ask.toFixed(digits)}`,
+              title: `Ask ${safeAsk.toFixed(d)}`,
+            },
+            {
+              id: 'mt5-bid-line',
+              paneId: 'price',
+              price: bid,
+              color: '#f23645',
+              lineStyle: 'dashed',
+              width: 1,
+              title: `Bid ${bid.toFixed(d)}`,
             },
           ],
         });
+      };
+
+      const emitTick = (tick: Mt5Tick) => {
+        if (isReplayModeActive()) return;
+        emitLines(tick.bid, tick.ask, tick.digits ?? 5);
+      };
+
+      const emitFromReplayBar = () => {
+        if (!indCtx) return;
+        const bars = indCtx.bars();
+        if (bars.length === 0) return;
+        const lastBar = bars[bars.length - 1];
+        const sym = stripPrefix(indCtx.symbol);
+        const liveTick = sym ? registeredProvider?.getLatestTick(sym) : null;
+        const digits = liveTick?.digits ?? (lastBar.close < 20 ? 5 : 2);
+        const spreadPrice = liveTick?.spread_price ?? 0;
+        emitLines(lastBar.close, lastBar.close + spreadPrice, digits);
       };
 
       return {
@@ -136,14 +158,22 @@ export function registerMt5VelaPlugins(provider: Mt5Provider): void {
           const sym = stripPrefix(ctx.symbol);
           if (registeredProvider && sym) {
             unsubTick = registeredProvider.subscribeTicks(sym, emitTick);
-            const current = registeredProvider.getLatestTick(sym);
-            if (current) {
-              emitTick(current);
+            if (isReplayModeActive()) {
+              emitFromReplayBar();
+            } else {
+              const current = registeredProvider.getLatestTick(sym);
+              if (current) {
+                emitTick(current);
+              }
             }
           }
         },
         onBars() {
           if (!indCtx || !registeredProvider) return;
+          if (isReplayModeActive()) {
+            emitFromReplayBar();
+            return;
+          }
           const sym = stripPrefix(indCtx.symbol);
           const current = sym ? registeredProvider.getLatestTick(sym) : null;
           if (current) {
