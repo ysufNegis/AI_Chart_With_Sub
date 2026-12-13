@@ -275,10 +275,20 @@ export function buildChartContext(
 
   const tick = symbol ? provider.getLatestTick?.(symbol) ?? null : null;
   const lastBar = bars.length > 0 ? { ...bars[bars.length - 1] } : null;
-  const spreadPrice = tick?.spread_price ?? 0;
+  const pointEstimate = lastBar && lastBar.close < 20 ? 0.00001 : 0.01;
+  const replaySpreadPts =
+    isReplaying && lastBar && typeof lastBar.spread === 'number' && lastBar.spread >= 0
+      ? lastBar.spread
+      : null;
+  const effectiveSpreadPoints = isReplaying
+    ? (replaySpreadPts ?? 0)
+    : (tick?.spread_points ?? null);
+  const effectiveSpreadPrice = isReplaying
+    ? (replaySpreadPts ?? 0) * pointEstimate
+    : (tick?.spread_price ?? null);
   const effectiveBid = isReplaying ? (lastBar?.close ?? null) : (tick?.bid ?? null);
   const effectiveAsk = isReplaying
-    ? (lastBar ? lastBar.close + spreadPrice : null)
+    ? (lastBar ? lastBar.close + (effectiveSpreadPrice ?? 0) : null)
     : (tick?.ask ?? null);
 
   return {
@@ -298,8 +308,8 @@ export function buildChartContext(
     loadedRange,
     bid: effectiveBid,
     ask: effectiveAsk,
-    spread_points: tick?.spread_points ?? null,
-    spread_price: tick?.spread_price ?? null,
+    spread_points: effectiveSpreadPoints,
+    spread_price: effectiveSpreadPrice,
     lastBar,
     atr14: computeAtr14(bars),
     swings: detectSwings(bars),

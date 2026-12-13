@@ -135,6 +135,13 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
         templateSelect.appendChild(opt);
       }
 
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'nc-pine-remove-btn';
+      saveBtn.setAttribute('data-testid', 'pine-editor-save-btn');
+      saveBtn.title = L('Scripti kütüphaneye kaydet', 'Save script to library');
+      saveBtn.textContent = L('Kaydet', 'Save');
+
       const runBtn = document.createElement('button');
       runBtn.type = 'button';
       runBtn.className = 'nc-pine-run-btn';
@@ -142,7 +149,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
       runBtn.title = L('Kodu derle ve grafiğe ekle (Ctrl+Enter)', 'Compile and add to chart (Ctrl+Enter)');
       runBtn.textContent = L('Grafiğe Ekle', 'Add to Chart');
 
-      hdrControls.append(templateSelect, runBtn);
+      hdrControls.append(templateSelect, saveBtn, runBtn);
       header.slot.replaceChildren(hdrControls);
 
       // Code editor container (line numbers + monospace textarea)
@@ -192,7 +199,7 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
 
       activeBox.append(activeHead, activeList);
 
-      // Segmented tabs: Editör | Backtest Raporu
+      // Segmented tabs: Editör | Kayıtlı | Backtest
       const tabBarWrap = document.createElement('div');
       tabBarWrap.className = 'nc-ai-tabs-wrap';
 
@@ -205,13 +212,27 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
       editorTabBtn.className = 'nc-ai-tab is-active';
       editorTabBtn.textContent = L('Editör', 'Editor');
 
+      const savedTabBtn = document.createElement('button');
+      savedTabBtn.type = 'button';
+      savedTabBtn.className = 'nc-ai-tab';
+      savedTabBtn.textContent = L('Kayıtlı', 'Saved');
+
       const reportTabBtn = document.createElement('button');
       reportTabBtn.type = 'button';
       reportTabBtn.className = 'nc-ai-tab';
-      reportTabBtn.textContent = L('Backtest Raporu', 'Strategy Tester');
+      reportTabBtn.textContent = L('Backtest', 'Tester');
 
-      tabBar.append(editorTabBtn, reportTabBtn);
+      tabBar.append(editorTabBtn, savedTabBtn, reportTabBtn);
       tabBarWrap.appendChild(tabBar);
+
+      // Saved Scripts Library view
+      const savedView = document.createElement('div');
+      savedView.className = 'nc-bt-view';
+      savedView.hidden = true;
+
+      const savedList = document.createElement('div');
+      savedList.className = 'nc-pine-active-list';
+      savedView.appendChild(savedList);
 
       // Backtest Report view
       const reportView = document.createElement('div');
@@ -288,25 +309,32 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
       reportBody.className = 'nc-bt-body';
       reportView.append(reportHeader, tickControls, reportBody);
 
-      let activeTab: 'editor' | 'report' = 'editor';
-      const setActiveTab = (tab: 'editor' | 'report') => {
+      let activeTab: 'editor' | 'saved' | 'report' = 'editor';
+      const setActiveTab = (tab: 'editor' | 'saved' | 'report') => {
         activeTab = tab;
         const isEd = tab === 'editor';
+        const isSaved = tab === 'saved';
+        const isRep = tab === 'report';
         editorTabBtn.classList.toggle('is-active', isEd);
-        reportTabBtn.classList.toggle('is-active', !isEd);
+        savedTabBtn.classList.toggle('is-active', isSaved);
+        reportTabBtn.classList.toggle('is-active', isRep);
         editorWrap.hidden = !isEd;
         statusBar.hidden = !isEd;
         activeBox.hidden = !isEd;
-        reportView.hidden = isEd;
-        if (!isEd) {
+        savedView.hidden = !isSaved;
+        reportView.hidden = !isRep;
+        if (isSaved) {
+          renderSavedScripts();
+        } else if (isRep) {
           void renderBacktestReport();
         }
       };
 
       editorTabBtn.addEventListener('click', () => setActiveTab('editor'));
+      savedTabBtn.addEventListener('click', () => setActiveTab('saved'));
       reportTabBtn.addEventListener('click', () => setActiveTab('report'));
 
-      body.append(tabBarWrap, editorWrap, statusBar, activeBox, reportView);
+      body.append(tabBarWrap, editorWrap, statusBar, activeBox, savedView, reportView);
 
       const syncGutter = () => {
         const lines = textarea.value.split('\n').length;
@@ -950,8 +978,96 @@ export function registerPineEditorPanel(deps: PineEditorPanelDeps): void {
         void executeCode();
       });
 
-      const unsub = deps.pineManager.subscribe(renderActiveScripts);
+      const renderSavedScripts = () => {
+        const pm = currentPineDeps?.pineManager;
+        if (!pm) return;
+        const saved = pm.listSaved();
+        savedTabBtn.textContent = `${L('Kayıtlı', 'Saved')} (${saved.length})`;
+        savedList.replaceChildren();
+        if (saved.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'nc-pine-active-empty';
+          empty.textContent = L(
+            'Henüz kayıtlı indikatör/strateji yok. Çalıştırdığınız veya Kaydet dediğiniz her script burada saklanır.',
+            'No saved scripts yet. Every script you save or run is automatically stored here.',
+          );
+          savedList.appendChild(empty);
+          return;
+        }
+        for (const item of saved) {
+          const row = document.createElement('div');
+          row.className = 'nc-pine-active-row';
+
+          const info = document.createElement('div');
+          info.className = 'nc-pine-active-info';
+          const titleEl = document.createElement('span');
+          titleEl.className = 'nc-pine-active-title';
+          titleEl.textContent = item.title;
+          const metaEl = document.createElement('span');
+          metaEl.className = 'nc-pine-active-meta';
+          metaEl.textContent = item.description || 'Pine Script v5';
+          info.append(titleEl, metaEl);
+
+          const actions = document.createElement('div');
+          actions.className = 'nc-pine-row-actions';
+
+          const loadBtn = document.createElement('button');
+          loadBtn.type = 'button';
+          loadBtn.className = 'nc-pine-remove-btn';
+          loadBtn.textContent = L('Aç', 'Load');
+          loadBtn.addEventListener('click', () => {
+            textarea.value = item.code;
+            syncGutter();
+            saveDraft();
+            setActiveTab('editor');
+          });
+
+          const addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.className = 'nc-pine-remove-btn';
+          addBtn.textContent = L('Ekle', 'Add');
+          addBtn.addEventListener('click', () => {
+            textarea.value = item.code;
+            syncGutter();
+            saveDraft();
+            void executeCode();
+          });
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'nc-pine-remove-btn';
+          delBtn.textContent = L('Sil', 'Del');
+          delBtn.addEventListener('click', () => {
+            void pm.deleteSavedScript(item.id);
+          });
+
+          actions.append(loadBtn, addBtn, delBtn);
+          row.append(info, actions);
+          savedList.appendChild(row);
+        }
+      };
+
+      saveBtn.addEventListener('click', () => {
+        const pm = currentPineDeps?.pineManager;
+        const code = textarea.value.trim();
+        if (!pm || !code) return;
+        const title = extractPineTitle(code) || L('Özel Script', 'Custom Script');
+        void pm.saveScript({ title, code }).then((saved) => {
+          if (saved) {
+            ctx.toast(`"${saved.title}" ${L('kaydedildi', 'saved')}`, 'info');
+            renderSavedScripts();
+          }
+        });
+      });
+
+      const unsub = deps.pineManager.subscribe(() => {
+        renderActiveScripts();
+        renderSavedScripts();
+      });
       renderActiveScripts();
+      void deps.pineManager.loadSavedFromBackend().then(() => {
+        renderSavedScripts();
+      });
 
       return {
         onChart(nextChart) {

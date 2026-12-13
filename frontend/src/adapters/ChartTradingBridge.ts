@@ -543,14 +543,13 @@ export function mountChartTradingBridge(
     syncDrawingsNow();
   };
 
-  // Drive quotes during Bar Replay (or when tick stream hasn't fired yet)
-  const unsubBar = workspace.chart.on('bar', (bar) => {
-    if (destroyed || !activeSymbol) return;
-    if (!workspace.replay.state.active && engine.getQuote(activeSymbol) !== null) {
-      return;
-    }
-    const existing = engine.getQuote(activeSymbol);
-    const spreadPrice = existing ? Math.max(0, existing.ask - existing.bid) : activePoint * 10;
+  // Drive quotes during Bar Replay using the bar's own historical spread (not today's weekend spread)
+  const applyReplayBarQuote = (bar: { time: number; close: number; spread?: number }) => {
+    const tf = workspace.chart.market.timeframe ?? '';
+    const barSpreadPts =
+      provider.getBarSpread(activeSymbol, tf, bar.time) ??
+      (typeof bar.spread === 'number' ? bar.spread : 0);
+    const spreadPrice = Math.max(0, barSpreadPts) * activePoint;
     const bid = bar.close;
     const ask = bar.close + spreadPrice;
     const q: QuoteSnapshot = {
@@ -565,6 +564,14 @@ export function mountChartTradingBridge(
     };
     engine.onQuote(q);
     updateFloatingPrices(q);
+  };
+
+  const unsubBar = workspace.chart.on('bar', (bar) => {
+    if (destroyed || !activeSymbol) return;
+    if (!workspace.replay.state.active && engine.getQuote(activeSymbol) !== null) {
+      return;
+    }
+    applyReplayBarQuote(bar);
   });
 
   const unsubMarket = workspace.chart.on('market:changed', () => {
@@ -726,10 +733,37 @@ export function mountChartTradingBridge(
     scheduleSyncDrawings();
   });
 
-  // Safety: never allow live MT5 order routing while Bar Replay is active
-  const unsubReplayStart = workspace.replay.on('replay:start', () => {
+  // Safety: never allow live MT5 order routing while Bar Replay is active,
+  // and immediately sync Bid/Ask to the active replay candle on start/end.
+  const unsubReplayStart = workspace.replay.on('replay:start', ({ cursorTime }) => {
     if (engine.getMode() === 'mt5') {
       engine.disableMt5Mode();
+    }
+    const tf = workspace.chart.market.timeframe ?? '';
+    const cached = provider.getCachedBars(activeSymbol, tf);
+    for (let i = cached.length - 1; i >= 0; i--) {
+      if (cached[i].time <= cursorTime) {
+        applyReplayBarQuote(cached[i]);
+        break;
+      }
+    }
+  });
+
+  const unsubReplayEnd = workspace.replay.on('replay:end', () => {
+    const live = provider.getLatestTick(activeSymbol);
+    if (live && live.bid > 0 && live.ask > 0) {
+      const q: QuoteSnapshot = {
+        symbol: activeSymbol,
+        bid: live.bid,
+        ask: Math.max(live.ask, live.bid),
+        price: live.bid,
+        digits: live.digits ?? activeDigits,
+        point: activePoint,
+        pipsize: activePipsize,
+        timeMs: live.time_ms,
+      };
+      engine.onQuote(q);
+      updateFloatingPrices(q);
     }
   });
 
@@ -768,6 +802,7 @@ export function mountChartTradingBridge(
       unsubCrosshair();
       unsubEngine();
       unsubReplayStart();
+      unsubReplayEnd();
       unsubEvents();
       hostEl.removeEventListener('click', onHostClickCapture, true);
       window.removeEventListener('keydown', onKeyDown);

@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     mt5_tz_offset_hours: str = "auto"
     mt5_poll_interval_ms: int = 250
     sqlite_path: str = str(_BACKEND_DIR / "data" / "terminal.db")
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+    cloudflare_ai_models: str = ""
+    zai_api_key: str = ""
+    zai_base_url: str = "https://api.z.ai/api/paas/v4"
     cors_origins: list[str] = Field(
         default_factory=lambda: [
             "http://localhost:5173",

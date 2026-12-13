@@ -145,9 +145,15 @@ export function registerMt5VelaPlugins(provider: Mt5Provider): void {
         if (bars.length === 0) return;
         const lastBar = bars[bars.length - 1];
         const sym = stripPrefix(indCtx.symbol);
+        const tf = indCtx.timeframe;
         const liveTick = sym ? registeredProvider?.getLatestTick(sym) : null;
         const digits = liveTick?.digits ?? (lastBar.close < 20 ? 5 : 2);
-        const spreadPrice = liveTick?.spread_price ?? 0;
+        const point = Math.pow(10, -digits);
+        const barSpreadPts =
+          (sym ? registeredProvider?.getBarSpread(sym, tf, lastBar.time) : null) ??
+          (lastBar as Mt5Bar).spread ??
+          0;
+        const spreadPrice = Math.max(0, barSpreadPts) * point;
         emitLines(lastBar.close, lastBar.close + spreadPrice, digits);
       };
 

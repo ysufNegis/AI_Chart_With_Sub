@@ -191,3 +191,20 @@ def test_mt5_order_requires_explicit_confirmation(monkeypatch: pytest.MonkeyPatc
     assert called["count"] == 1
 
 
+def test_cloudflare_workers_ai_models_and_status() -> None:
+    from app.cloudflare_runner import is_cloudflare_model, list_cloudflare_models
+
+    cf_models = list_cloudflare_models()
+    assert len(cf_models) >= 5
+    assert all(is_cloudflare_model(m["id"]) for m in cf_models)
+
+    client = TestClient(app)
+    resp = client.get("/api/ai/cloudflare/status")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "configured" in data
+    assert "models" in data
+    assert "api_token" not in data
+
+
+

@@ -46,6 +46,7 @@ EXPECTED_MCP_TOOLS = {
     "publish_trade_signal",
     "list_trade_signals",
     "clear_ai_signals",
+    "execute_paper_trade",
 }
 
 

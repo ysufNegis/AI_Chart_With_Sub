@@ -310,5 +310,40 @@ async def clear_ai_signals(signal_id: str | None = None) -> dict[str, Any]:
     )
 
 
+@mcp.tool()
+async def execute_paper_trade(
+    action: str = "market",
+    side: str | None = None,
+    qty: float = 0.10,
+    price: float | None = None,
+    sl: float | None = None,
+    tp: float | None = None,
+    symbol: str | None = None,
+    comment: str = "AI Paper",
+) -> dict[str, Any]:
+    """Open a simulated paper-trading Market/Limit/Stop position (or 'close_all') on the active chart. Safe simulation mode; works during Bar Replay."""
+    body: dict[str, Any] = {"action": action, "qty": qty, "comment": comment}
+    if side:
+        body["side"] = side
+    if price is not None:
+        body["price"] = price
+    if sl is not None:
+        body["sl"] = sl
+    if tp is not None:
+        body["tp"] = tp
+    if symbol:
+        body["symbol"] = symbol
+    return await _call_internal_request(
+        "POST",
+        "/internal/chart/action",
+        json_body={
+            "action": "execute_paper_trade",
+            "payload": body,
+            "timeout_sec": 15.0,
+        },
+        timeout=20.0,
+    )
+
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")

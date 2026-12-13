@@ -13,6 +13,7 @@ import {
   type ChartContextTarget,
   type PineManagerContextLike,
 } from '../context/ChartContextBuilder.ts';
+import { paperTradingEngine } from './PaperTradingEngine.ts';
 import type { PineExecutionReport, StrategyReportDetail } from './PineManager.ts';
 import type { TradeSignalRecord } from './TradeSignalStore.ts';
 
@@ -578,6 +579,79 @@ export class ActionDispatcher {
               timeframe: chart.market.timeframe ?? next.timeframe ?? '',
             },
           };
+        }
+
+        case 'execute_paper_trade': {
+          const action = String(payload.action ?? 'market').trim().toLowerCase();
+          const sym = (
+            typeof payload.symbol === 'string' && payload.symbol.trim()
+              ? payload.symbol
+              : (chart.market.symbol ?? '')
+          )
+            .replace(/^MT5:/i, '')
+            .trim();
+          if (!sym) {
+            return { ok: false, error: 'Active chart symbol is required for paper trade.' };
+          }
+
+          if (action === 'close_all') {
+            const closed = paperTradingEngine.closeAllPositions(sym);
+            const cancelled = paperTradingEngine.cancelAllOrders(sym);
+            return { ok: true, data: { symbol: sym, closed, cancelled } };
+          }
+
+          const rawSide = String(payload.side ?? '').trim().toLowerCase();
+          const side: 'buy' | 'sell' | null =
+            rawSide === 'buy' || rawSide === 'long'
+              ? 'buy'
+              : rawSide === 'sell' || rawSide === 'short'
+                ? 'sell'
+                : null;
+          if (!side) {
+            return { ok: false, error: "side must be 'buy'/'long' or 'sell'/'short'." };
+          }
+
+          const qty = Math.max(0.01, Number(payload.qty ?? payload.volume ?? 0.1) || 0.1);
+          const sl =
+            typeof payload.sl === 'number' && Number.isFinite(payload.sl) && payload.sl > 0
+              ? payload.sl
+              : undefined;
+          const tp =
+            typeof payload.tp === 'number' && Number.isFinite(payload.tp) && payload.tp > 0
+              ? payload.tp
+              : undefined;
+          const comment = typeof payload.comment === 'string' ? payload.comment : 'AI Paper';
+
+          const loadedBars = this.getLoadedBars(chart);
+          const currentBarPrice =
+            loadedBars.length > 0 ? loadedBars[loadedBars.length - 1].close : undefined;
+
+          if (action === 'limit' || action === 'stop') {
+            const price = Number(payload.price);
+            if (!Number.isFinite(price) || price <= 0) {
+              return { ok: false, error: 'Pending limit/stop paper order requires a positive price.' };
+            }
+            const ord = paperTradingEngine.placePendingOrder(sym, side, action, qty, price, {
+              sl,
+              tp,
+              comment,
+            });
+            if (!ord) {
+              return { ok: false, error: 'Failed to place pending paper order.' };
+            }
+            return { ok: true, data: { order: ord } };
+          }
+
+          const pos = paperTradingEngine.placeMarketOrder(sym, side, qty, {
+            sl,
+            tp,
+            comment,
+            fallbackPrice: currentBarPrice,
+          });
+          if (!pos) {
+            return { ok: false, error: 'Failed to open market paper position (no price available).' };
+          }
+          return { ok: true, data: { position: pos } };
         }
 
         case 'render_trade_signal': {

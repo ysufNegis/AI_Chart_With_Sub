@@ -58,6 +58,16 @@ hline(30, "Oversold", color=color.green)`,
   },
 ];
 
+export interface SavedPineScript {
+  id: string;
+  title: string;
+  code: string;
+  script_type?: string;
+  description?: string;
+  created_at?: number;
+  updated_at?: number;
+}
+
 export interface StrategyReportDetail {
   id: string;
   title: string;
@@ -79,8 +89,83 @@ interface ActiveScriptEntry {
 
 export class PineManager {
   private readonly activeScripts = new Map<string, ActiveScriptEntry>();
+  private savedScripts: SavedPineScript[] = [];
   private readonly listeners = new Set<() => void>();
   private lastReport: PineExecutionReport | null = null;
+
+  listSaved(): SavedPineScript[] {
+    return this.savedScripts.map((s) => ({ ...s }));
+  }
+
+  async loadSavedFromBackend(): Promise<SavedPineScript[]> {
+    try {
+      const resp = await fetch('/api/scripts');
+      if (!resp.ok) return this.listSaved();
+      const data = (await resp.json()) as { scripts?: SavedPineScript[] };
+      if (Array.isArray(data.scripts)) {
+        this.savedScripts = data.scripts;
+        this.notify();
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+    return this.listSaved();
+  }
+
+  async saveScript(params: {
+    id?: string;
+    title: string;
+    code: string;
+    description?: string;
+  }): Promise<SavedPineScript | null> {
+    const cleanTitle = params.title.trim() || 'Pine Script';
+    const cleanCode = params.code.trim();
+    if (!cleanCode) return null;
+
+    // Reuse existing saved script ID if a script with the same title already exists
+    const existingByTitle = !params.id
+      ? this.savedScripts.find((s) => s.title.trim().toLowerCase() === cleanTitle.toLowerCase())
+      : undefined;
+    const targetId = params.id ?? existingByTitle?.id;
+
+    try {
+      const resp = await fetch('/api/scripts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: targetId,
+          title: cleanTitle,
+          code: cleanCode,
+          script_type: 'pine',
+          description: params.description ?? '',
+        }),
+      });
+      if (!resp.ok) return null;
+      const saved = (await resp.json()) as SavedPineScript;
+      this.savedScripts = [
+        saved,
+        ...this.savedScripts.filter((s) => s.id !== saved.id),
+      ];
+      this.notify();
+      return saved;
+    } catch {
+      return null;
+    }
+  }
+
+  async deleteSavedScript(id: string): Promise<boolean> {
+    try {
+      const resp = await fetch(`/api/scripts/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      if (!resp.ok) return false;
+      this.savedScripts = this.savedScripts.filter((s) => s.id !== id);
+      this.notify();
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -190,6 +275,12 @@ export class PineManager {
       });
       this.lastReport = initialReport;
       this.notify();
+      // Auto-persist every successfully compiled indicator/strategy to SQLite
+      void this.saveScript({
+        title: initialReport.title || fallbackTitle,
+        code: source,
+        description: initialReport.kind === 'strategy' ? 'Pine Strategy' : 'Pine Indicator',
+      });
       return initialReport;
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);

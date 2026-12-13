@@ -185,7 +185,7 @@ async def publish_internal_signal(req: PublishSignalRequest) -> dict[str, Any]:
     # If Bar Replay is active on the chart, validate against the current replay candle & ATR
     # instead of today's live MT5 quote (prevents false ATR-proximity rejections in Replay).
     try:
-        ctx_res = await chart_bridge.request("get_chart_context", {}, timeout=2.0)
+        ctx_res = await chart_bridge.send_action("get_chart_context", {}, timeout=2.0)
         if ctx_res.get("ok") and isinstance(ctx_res.get("data"), dict):
             ctx_data = ctx_res["data"]
             replay_info = ctx_data.get("replay")
@@ -318,6 +318,29 @@ async def list_internal_signals(
         limit=limit,
     )
     return {"ok": True, "signals": signals, "count": len(signals)}
+
+
+class PaperTradeRequest(BaseModel):
+    action: str = Field(default="market")
+    symbol: str | None = None
+    side: str | None = None
+    qty: float = Field(default=0.10, gt=0)
+    price: float | None = None
+    sl: float | None = None
+    tp: float | None = None
+    comment: str = Field(default="AI Paper")
+
+
+@router.post("/internal/chart/paper-trade", dependencies=[Depends(require_internal_token)])
+async def internal_execute_paper_trade(req: PaperTradeRequest) -> dict[str, Any]:
+    """Open/place/close a simulated paper trade on the active chart (works during Bar Replay)."""
+    return await dispatch_internal_chart_action(
+        ChartActionRequest(
+            action="execute_paper_trade",
+            payload=req.model_dump(exclude_none=True),
+            timeout_sec=10.0,
+        )
+    )
 
 
 @router.post("/internal/signals/clear", dependencies=[Depends(require_internal_token)])

@@ -1208,6 +1208,8 @@ export function registerAiSidePanel(deps: AiSidePanelDeps): void {
 
       const inferModelGroup = (id: string): string => {
         const lower = id.toLowerCase();
+        if (lower.startsWith('cf:')) return 'Cloudflare Workers AI';
+        if (lower.startsWith('zai:')) return 'Z.AI (GLM Free)';
         if (lower.startsWith('claude')) return 'Anthropic';
         if (lower.startsWith('gemini')) return 'Google';
         if (lower.startsWith('gpt') || lower.startsWith('o1') || lower.startsWith('o3') || lower.startsWith('o4')) {

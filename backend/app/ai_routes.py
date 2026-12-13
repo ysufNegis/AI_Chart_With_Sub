@@ -25,6 +25,15 @@ from .agy_runner import (
     get_agy_usage,
     pick_default_model,
 )
+from .cloudflare_runner import (
+    add_custom_cloudflare_model,
+    cloudflare_runner,
+    get_cloudflare_status,
+    is_cloudflare_model,
+    list_cloudflare_models,
+    remove_custom_cloudflare_model,
+)
+from .zai_runner import is_zai_model, list_zai_models, zai_runner
 from .config import settings
 from .storage import storage
 from .telemetry import telemetry
@@ -86,14 +95,46 @@ def _summarize_tool_step(step: dict[str, Any]) -> str:
     return step_type
 
 
+class CloudflareModelRequest(BaseModel):
+    """Payload to register a custom Cloudflare Workers AI model slug."""
+
+    slug: str = Field(..., min_length=3, max_length=160)
+    label: str | None = Field(default=None, max_length=120)
+
+
 @router.get("/api/ai/models")
 async def list_ai_models(refresh: bool = Query(default=False)) -> dict[str, Any]:
-    """Return available `agy` CLI models and the default selection."""
-    models = await asyncio.to_thread(discover_agy_models, refresh)
+    """Return available `agy`, Cloudflare Workers AI, and Z.AI (GLM) models."""
+    agy_models = await asyncio.to_thread(discover_agy_models, refresh)
+    cf_models = list_cloudflare_models()
+    zai_models = list_zai_models()
     return {
-        "default": pick_default_model(models),
-        "models": models,
+        "default": pick_default_model(agy_models),
+        "models": [*agy_models, *cf_models, *zai_models],
     }
+
+
+@router.get("/api/ai/cloudflare/status")
+async def get_ai_cloudflare_status() -> dict[str, Any]:
+    """Return Cloudflare Workers AI configuration status and registered models (never leaks token)."""
+    return get_cloudflare_status()
+
+
+@router.post("/api/ai/cloudflare/models")
+async def add_ai_cloudflare_model(req: CloudflareModelRequest) -> dict[str, Any]:
+    """Add a custom Cloudflare Workers AI model slug (e.g. @cf/meta/llama-3.3-70b-instruct-fp8-fast)."""
+    try:
+        models = await asyncio.to_thread(add_custom_cloudflare_model, req.slug, req.label)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "models": models}
+
+
+@router.delete("/api/ai/cloudflare/models")
+async def delete_ai_cloudflare_model(slug: str = Query(..., min_length=3)) -> dict[str, Any]:
+    """Remove a custom Cloudflare Workers AI model slug."""
+    models = await asyncio.to_thread(remove_custom_cloudflare_model, slug)
+    return {"ok": True, "models": models}
 
 
 @router.get("/api/ai/usage")
@@ -234,16 +275,37 @@ async def ai_chat_websocket(websocket: WebSocket) -> None:
         was_stopped = False
 
         try:
-            async for ev in agy_runner.run_turn(
-                session_id,
-                user_text,
-                model=model,
-                effort=effort,
-                lang=lang,
-                agy_conversation_id=agy_conv_id,
-                context=context if isinstance(context, dict) else None,
-                screenshot_path=screenshot_path,
-            ):
+            if is_cloudflare_model(model):
+                event_stream = cloudflare_runner.run_turn(
+                    session_id,
+                    user_text,
+                    model=model,
+                    lang=lang,
+                    history=existing_msgs,
+                    context=context if isinstance(context, dict) else None,
+                )
+            elif is_zai_model(model):
+                event_stream = zai_runner.run_turn(
+                    session_id,
+                    user_text,
+                    model=model,
+                    lang=lang,
+                    history=existing_msgs,
+                    context=context if isinstance(context, dict) else None,
+                )
+            else:
+                event_stream = agy_runner.run_turn(
+                    session_id,
+                    user_text,
+                    model=model,
+                    effort=effort,
+                    lang=lang,
+                    agy_conversation_id=agy_conv_id,
+                    context=context if isinstance(context, dict) else None,
+                    screenshot_path=screenshot_path,
+                )
+
+            async for ev in event_stream:
                 kind = ev.get("type")
                 if kind == "init":
                     cid = ev.get("agy_conversation_id")
@@ -340,6 +402,8 @@ async def ai_chat_websocket(websocket: WebSocket) -> None:
             )
         except asyncio.CancelledError:
             await agy_runner.stop(session_id)
+            await cloudflare_runner.stop(session_id)
+            await zai_runner.stop(session_id)
             raise
         except Exception as exc:
             await safe_send(
@@ -364,10 +428,14 @@ async def ai_chat_websocket(websocket: WebSocket) -> None:
             session_id = str(frame.get("session_id") or "")
             if msg_type == "stop":
                 await agy_runner.stop(session_id)
+                await cloudflare_runner.stop(session_id)
+                await zai_runner.stop(session_id)
             elif msg_type == "send":
                 prev = active_tasks.get(session_id)
                 if prev is not None and not prev.done():
                     await agy_runner.stop(session_id)
+                    await cloudflare_runner.stop(session_id)
+                    await zai_runner.stop(session_id)
                     with contextlib.suppress(Exception):
                         await prev
                 task = asyncio.create_task(run_chat_turn(frame))
@@ -376,4 +444,6 @@ async def ai_chat_websocket(websocket: WebSocket) -> None:
     except WebSocketDisconnect:
         for sid, task in list(active_tasks.items()):
             await agy_runner.stop(sid)
+            await cloudflare_runner.stop(sid)
+            await zai_runner.stop(sid)
             task.cancel()

@@ -49,6 +49,7 @@ Grafik ve MT5 işlemleri için **yalnızca `vela-chart` MCP sunucusundaki araçl
 - `get_strategy_report` — `Arguments: {"script_id": "..."}`
 - `remove_script` — `Arguments: {"script_id": "..."}`
 - `set_chart_symbol_timeframe` — `Arguments: {"symbol": "EURUSD.r", "timeframe": "15"}`
+- `execute_paper_trade` — `Arguments: {"action": "market"|"limit"|"stop"|"close_all", "side": "buy"|"sell", "qty": 0.10, "price": 0.0, "sl": 0.0, "tp": 0.0}` → Replay veya canlı simülasyon (Paper) modunda doğrudan pozisyon/limit emir açar veya kapatır. Kullanıcı "simülasyon işlem aç / paper long aç / limit emir koy" dediğinde doğrudan bunu çağır.
 
 ---
 
